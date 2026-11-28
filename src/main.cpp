@@ -29,6 +29,7 @@ namespace
 			DeepFit::Install();
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 			Config::get().load();
+			DeepFit::LinkStaticBeards();   // 0.6.6
 			DeepFit::Install();
 			// (0.6.4: DeepFit's human mouth is no longer an extra part - it replaces the human mouth's own mesh)
 		}
@@ -39,7 +40,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	logs::info("DeepFit 0.6.5 loading");
+	logs::info("DeepFit 0.6.6 loading");
 	Config::get().load();
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);

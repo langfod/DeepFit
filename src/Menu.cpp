@@ -787,7 +787,7 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false;
-			ImGuiMCP::TextWrapped("%s", T("Note: only a beard the game animates - one that moves when he talks or makes faces - can follow the mouth. A static beard (one that never moves with his expressions) is a fixed mesh DeepFit cannot bend: it is listed below as static and stays as it is. \"Shave my beard for the scene\" hides it instead. A beard DeepFit has not seen before follows the mouth from the next game start (MFEE moves it, and reads its list when the game starts)."));
+			ImGuiMCP::TextWrapped("%s", T("Note: a beard follows the mouth when the game animates it - when it moves as he talks or makes faces. A static part (one the game never moves - braids or a moustache left hanging when the rest of the beard moves) is given its own expression file by DeepFit and moves from the next game start. A beard DeepFit has not seen before follows the mouth from the next game start too (MFEE moves it, and reads its list when the game starts). \"Shave my beard for the scene\" hides it instead."));
 			ImGuiMCP::Separator();
 			ch |= Check("Shave my beard for the scene", &c.beardShave);
 			Help("Your beard and moustache are hidden while a shaft is at your mouth in a scene, and come back after. Nothing is changed on your character (RaceMenu) - only hidden for the scene.");
@@ -815,14 +815,14 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false, again = false;
-			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own Argonian maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, and only on an Argonian man; other races' mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
+			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, and only on an Argonian or human man (High Poly Head - the elves too); other mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
 			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
-			if (Check("Use DeepFit's Argonian maw", &c.mawOn)) {
+			if (Check("Use DeepFit's maw", &c.mawOn)) {
 				ch = true;
 				again = true;
 			}
-			Help("On: your mouth (DegenMaw or the game's own) is swapped for DeepFit's maw - a full mouth inside, its teeth and a tongue you choose - and your face is built again. Off: your own mouth is given back. Switch it off and save before you remove DeepFit.esp.");
+			Help("On: your mouth (the game's own, or DegenMaw) is swapped for DeepFit's maw - a full mouth inside, its teeth and a tongue you choose - and your face is built again. Off: your own mouth is given back. Switch it off and save before you remove DeepFit.esp.");
 			const char* tongues[] = { T("Normal"), T("Long"), T("Forked") };
 			if (ImGuiMCP::Combo(T("Tongue"), &c.mawTongue, tongues, 3)) {
 				ch = true;

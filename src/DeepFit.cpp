@@ -3889,6 +3889,174 @@ namespace
 		                         "ready - follows the mouth from the next game start";
 	}
 
+	// ------------------------------------------------------------------ 0.6.6: static beard parts given their own .tri
+	// A facial hair part with no expression .tri is built static by the game: it never moves (not with talking, MFEE or
+	// DeepFit), while the rest of the beard does - braids or a moustache left hanging in the air. DeepFit writes one for it
+	// (its own vertices, and his face's expressions carried onto it the way a beard follows the face) and names it in the
+	// head part when the game's data is loaded: from the next game start the part is animated like the rest of the beard
+	// (MO2 does not let the game open a file made while it runs). The parts are listed in DeepFit\StaticBeards.txt.
+	constexpr const char* kStaticList = "Data/SKSE/Plugins/DeepFit/StaticBeards.txt";
+	std::string staticRel(const BGSHeadPart* hp)
+	{
+		std::string n = hp && hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "part";
+		for (auto& c : n)
+			if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
+				c = '_';
+		return "DeepFit\\Beards\\Static\\" + n + ".tri";
+	}
+	std::string staticKey(const BGSHeadPart* hp)
+	{
+		auto* f = hp ? hp->GetFile(0) : nullptr;
+		return f ? std::format("{}|{:X}", f->GetFilename(), hp->GetLocalFormID()) : std::string();
+	}
+	// a static mesh's vertices (from its skin's vertex buffer, in its own mesh space) and triangles
+	bool staticVerts(BSGeometry* g, std::vector<NiPoint3>& out, std::vector<std::uint16_t>& tris, std::vector<float>& uv)
+	{
+		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sp = si ? si->skinPartition.get() : nullptr;
+		if (!sp || sp->numPartitions == 0 || sp->vertexCount == 0)
+			return false;
+		auto& p0 = sp->partitions[0];
+		if (!p0.buffData || !p0.buffData->rawVertexData)
+			return false;
+		const std::uint32_t vs = p0.vertexDesc.GetSize();
+		const bool          full = p0.vertexDesc.HasFlag(BSGraphics::Vertex::VF_FULLPREC);
+		if (vs < (full ? 12u : 6u))
+			return false;
+		out.resize(sp->vertexCount);
+		const bool          hasUV = p0.vertexDesc.HasFlag(BSGraphics::Vertex::VF_UV);
+		const std::uint32_t uvOff = hasUV ? p0.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_TEXCOORD0) : 0;
+		uv.assign(static_cast<std::size_t>(sp->vertexCount) * 2, 0.0f);
+		for (std::uint32_t j = 0; j < sp->vertexCount; ++j) {
+			const std::uint8_t* v = p0.buffData->rawVertexData + static_cast<std::size_t>(j) * vs;
+			if (hasUV && uvOff + 4 <= vs) {
+				std::uint16_t t[2];
+				std::memcpy(t, v + uvOff, 4);
+				uv[j * 2] = half2float(t[0]);
+				uv[j * 2 + 1] = half2float(t[1]);
+			}
+			if (full) {
+				float f[3];
+				std::memcpy(f, v, 12);
+				out[j] = NiPoint3(f[0], f[1], f[2]);
+			} else {
+				std::uint16_t h[3];
+				std::memcpy(h, v, 6);
+				out[j] = NiPoint3(half2float(h[0]), half2float(h[1]), half2float(h[2]));
+			}
+		}
+		tris.clear();
+		for (std::uint32_t pi = 0; pi < sp->numPartitions; ++pi) {
+			auto&                pp = sp->partitions[pi];
+			const std::uint16_t* idx = (pp.buffData && pp.buffData->rawIndexData) ? pp.buffData->rawIndexData : pp.triList;
+			if (!idx)
+				continue;
+			for (std::uint32_t t = 0; t < static_cast<std::uint32_t>(pp.triangles) * 3u; ++t)
+				if (idx[t] < sp->vertexCount)
+					tris.push_back(idx[t]);
+		}
+		tris.resize(tris.size() / 3 * 3);
+		return !tris.empty();
+	}
+	void makeStaticBeardTri(Receiver& r, BGSHeadPart* hp, Receiver::Beard& b, const std::vector<NiPoint3>& pts, const std::vector<std::uint16_t>& tris, const std::vector<float>& uv)
+	{
+		const auto& cfg = Config::get();
+		const auto& hb = r.beardHead;
+		// his face's expressions (all of them - talking, blinking, moods): its expression .tri
+		std::vector<char> src = hb.tri.empty() ? std::vector<char>() : readGameFile(lowerPath(hb.tri));
+		auto i32 = [&](std::size_t o) { std::int32_t v = 0; if (o + 4 <= src.size()) std::memcpy(&v, src.data() + o, 4); return v; };
+		if (src.size() < 64 || std::memcmp(src.data(), "FRTRI003", 8) != 0 || static_cast<std::size_t>(i32(8)) != hb.rest.size()) {
+			b.state = "static - his face's expressions could not be read, so it cannot be made to move";
+			return;
+		}
+		const std::int32_t fnv = i32(8), fnt = i32(12), fnuv = i32(28), ffl = i32(32), fnm = i32(36), fnmv = i32(44);
+		std::size_t        at = 64 + static_cast<std::size_t>(fnv) * 12 + static_cast<std::size_t>(std::max(fnmv, 0)) * 12 + static_cast<std::size_t>(std::max(fnt, 0)) * 12 +
+		                 ((ffl & 1) ? static_cast<std::size_t>(std::max(fnuv, 0)) * 8 + static_cast<std::size_t>(std::max(fnt, 0)) * 12 : 0);
+		const std::int32_t nv = static_cast<std::int32_t>(pts.size()), nt = static_cast<std::int32_t>(tris.size() / 3);
+		std::vector<char>  out(64, 0);
+		std::memcpy(out.data(), "FRTRI003", 8);
+		const std::int32_t hdr[10] = { nv, nt, 0, 0, 0, nv, 1, 0, 0, 0 };   // its UVs too, as the game's own .tri files
+		std::memcpy(out.data() + 8, hdr, sizeof(hdr));
+		auto put = [&](const void* p, std::size_t n) { out.insert(out.end(), static_cast<const char*>(p), static_cast<const char*>(p) + n); };
+		for (auto& p : pts) {
+			const float f[3] = { p.x, p.y, p.z };
+			put(f, 12);
+		}
+		for (auto t : tris) {
+			const std::int32_t q = t;
+			put(&q, 4);
+		}
+		put(uv.data(), uv.size() * sizeof(float));
+		for (auto t : tris) {
+			const std::int32_t q = t;
+			put(&q, 4);
+		}
+		const float           reach = std::max(cfg.beardReach, 0.1f);
+		std::int32_t          nm = 0;
+		std::vector<NiPoint3> d(nv);
+		for (std::int32_t m = 0; m < fnm && at + 4 <= src.size(); ++m) {
+			const std::int32_t l = i32(at);
+			if (l <= 0 || at + 8 + l + static_cast<std::size_t>(fnv) * 6 > src.size())
+				break;
+			const std::string name(src.data() + at + 4, src.data() + at + 4 + l - 1);
+			float             sc = 0.0f;
+			std::memcpy(&sc, src.data() + at + 4 + l, 4);
+			const std::int16_t* dl = reinterpret_cast<const std::int16_t*>(src.data() + at + 8 + l);
+			at += 8 + l + static_cast<std::size_t>(fnv) * 6;
+			float mx = 0.0f;
+			for (std::int32_t i = 0; i < nv; ++i) {
+				const float fade = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f);
+				NiPoint3    h;
+				if (fade > 0.0f)
+					for (int k = 0; k < 3; ++k) {
+						const std::uint32_t j = b.hv[i * 3 + k];
+						if (j < static_cast<std::uint32_t>(fnv))
+							h += NiPoint3(dl[j * 3] * sc, dl[j * 3 + 1] * sc, dl[j * 3 + 2] * sc) * b.hw[i * 3 + k];
+					}
+				d[i] = (b.toBeard * h) * (b.toBeardK * fade);
+				mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
+			}
+			if (mx < 1e-4f)
+				continue;
+			const float        k = mx / 32767.0f;
+			const std::int32_t len = l;
+			put(&len, 4);
+			put(name.c_str(), name.size() + 1);
+			put(&k, 4);
+			for (std::int32_t i = 0; i < nv; ++i) {
+				const std::int16_t sv[3] = { static_cast<std::int16_t>(std::lround(d[i].x / k)), static_cast<std::int16_t>(std::lround(d[i].y / k)),
+					static_cast<std::int16_t>(std::lround(d[i].z / k)) };
+				put(sv, 6);
+			}
+			++nm;
+		}
+		std::memcpy(out.data() + 36, &nm, 4);
+		const std::string           rel = staticRel(hp);
+		const std::filesystem::path path = std::filesystem::path("Data\\meshes") / rel;
+		std::error_code             ec;
+		if (!std::filesystem::exists(path, ec)) {
+			std::filesystem::create_directories(path.parent_path(), ec);
+			std::ofstream f(path, std::ios::binary | std::ios::trunc);
+			f.write(out.data(), static_cast<std::streamsize>(out.size()));
+		}
+		// listed, so it is named in the head part at the next game start
+		const std::string key = staticKey(hp);
+		bool              listed = false;
+		{
+			std::ifstream in(kStaticList);
+			std::string   line;
+			while (std::getline(in, line))
+				listed |= line.rfind(key + "=", 0) == 0;
+		}
+		if (!listed && !key.empty()) {
+			std::filesystem::create_directories(std::filesystem::path(kStaticList).parent_path(), ec);
+			std::ofstream f(kStaticList, std::ios::app);
+			f << key << "=" << rel << "\n";
+			logs::info("DeepFit: beards - {} is static: its own expression file made ({} vertices, {} expressions) - it moves from the next game start", b.name, nv, nm);
+		}
+		b.state = "static - made to move: it follows from the next game start";
+	}
+
 	// his beard meshes (facial hair head parts, and their extra parts), matched to his face
 	void findBeards(Receiver& r, Actor* act, NiAVObject* root)
 	{
@@ -3950,10 +4118,18 @@ namespace
 			b.geo = NiPointer<BSGeometry>(g);
 			std::vector<NiPoint3> pts;
 			NiTransform           bind;
+			std::vector<std::uint16_t> staticTris;
+			std::vector<float>         staticUV;
+			bool                       isStatic = false;
 			if (!g->AsDynamicTriShape() || !dynVerts(g, pts)) {
-				b.state = "static - it cannot move";
-				r.beards.push_back(std::move(b));
-				continue;
+				// 0.6.6: a static part with no expression .tri of its own: made to move (see makeStaticBeardTri)
+				const char* own = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+				if (g->AsDynamicTriShape() || (own && *own) || !Config::get().beardFollow || !staticVerts(g, pts, staticTris, staticUV)) {
+					b.state = "static - it cannot move";
+					r.beards.push_back(std::move(b));
+					continue;
+				}
+				isStatic = true;
 			}
 			if (!headBind(g, bind)) {
 				b.state = "not on his head bone";
@@ -3961,7 +4137,7 @@ namespace
 				continue;
 			}
 			// 0.6.0: the beard as made too (its own expression .tri's vertices), not as it is now
-			if (const char* bt = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); bt && *bt) {
+			if (const char* bt = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); bt && *bt && !isStatic) {
 				auto bp = triBase(bt);
 				if (bp.size() == pts.size()) {
 					alignBase(bp, pts);   // 0.6.2
@@ -4035,7 +4211,10 @@ namespace
 				}
 				b.dist[i] = std::sqrt(bd[0]);
 			}
-			makeBeardTri(r, hp, b, act);   // 0.5.2
+			if (isStatic)
+				makeStaticBeardTri(r, hp, b, pts, staticTris, staticUV);   // 0.6.6
+			else
+				makeBeardTri(r, hp, b, act);   // 0.5.2
 			r.beards.push_back(std::move(b));
 		}
 		if (Config::get().debugLog)
@@ -4470,7 +4649,9 @@ namespace
 	std::mutex        g_mawLock;
 	std::string       g_mawText = "Not looked at yet (load a game).";
 	constexpr const char* kMawPlugin = "DeepFit.esp";
-	BGSHeadPart*      g_mawParts[5]{};   // the maw, its teeth, the normal / long / forked tongue
+	BGSHeadPart*      g_mawParts[10]{};   // per maw (Argonian, human): the maw, its teeth, the normal / long / forked tongue
+	bool              g_mawSet[2]{};
+	const char* const kMawNames[2] = { "Argonian", "human" };
 	const char* const kTongueNames[3] = { "normal", "long", "forked" };
 
 	void mawSay(std::string t)
@@ -4480,19 +4661,33 @@ namespace
 			logs::info("DeepFit: maw - {}", t);
 		g_mawText = std::move(t);
 	}
-	bool mawFound()
+	bool mawFound(int kind)   // 0 Argonian, 1 human
 	{
-		if (g_mawParts[0])
-			return true;
-		if (auto* dh = TESDataHandler::GetSingleton())
-			for (int i = 0; i < 5; ++i)
-				g_mawParts[i] = dh->LookupForm<BGSHeadPart>(0x800 + i, kMawPlugin);
-		for (auto* p : g_mawParts)
-			if (!p) {
-				g_mawParts[0] = nullptr;
-				return false;
+		if (!g_mawSet[kind])
+			if (auto* dh = TESDataHandler::GetSingleton()) {
+				bool all = true;
+				for (int i = 0; i < 5; ++i)
+					all &= (g_mawParts[kind * 5 + i] = dh->LookupForm<BGSHeadPart>(0x800 + kind * 5 + i, kMawPlugin)) != nullptr;
+				g_mawSet[kind] = all;
 			}
-		return true;
+		return g_mawSet[kind];
+	}
+	// which maw fits his head: his face's mesh (High Poly Head's Argonian man, or its human man - also the elves)
+	int mawKind(TESNPC* base)
+	{
+		auto* hp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace) : nullptr;
+		if (!hp || !hp->GetModel())
+			return -1;
+		std::string m = hp->GetModel();
+		for (auto& ch : m)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		if (m.find("high poly head") == std::string::npos)   // built round High Poly Head's mouths only
+			return -1;
+		if (m.find("maleheadargonian") != std::string::npos && m.find("female") == std::string::npos)
+			return 0;
+		if (m.size() >= 12 && m.compare(m.size() - 12, 12, "malehead.nif") == 0 && m.find("female") == std::string::npos)
+			return 1;
+		return -1;
 	}
 	bool isMawPart(const BGSHeadPart* hp)
 	{
@@ -4534,11 +4729,8 @@ namespace
 		auto* base = pc ? pc->GetActorBase() : nullptr;
 		if (!base)
 			return false;
-		const bool found = mawFound();
-		std::string race;
-		if (auto* rc = pc->GetRace(); rc && rc->GetFormEditorID())
-			race = rc->GetFormEditorID();
-		const bool argonian = race.find("Argonian") != std::string::npos;
+		const int  kind = mawKind(base);
+		const bool found = kind >= 0 && mawFound(kind);
 		const bool male = base->GetSex() == SEX::kMale;
 		std::vector<BGSHeadPart*> cur;
 		for (std::int8_t i = 0; base->headParts && i < base->numHeadParts; ++i)
@@ -4547,7 +4739,7 @@ namespace
 		bool have = false;
 		for (auto* hp : cur)
 			have |= isMawPart(hp);
-		const bool want = cfg.mawOn && found && argonian && male;
+		const bool want = cfg.mawOn && found && male;
 		std::vector<BGSHeadPart*> next;
 		if (want) {
 			std::string restore;
@@ -4563,15 +4755,15 @@ namespace
 				cfg.mawRestore = restore;
 				cfg.save();
 			}
-			next.push_back(g_mawParts[0]);
-			next.push_back(g_mawParts[1]);
-			next.push_back(g_mawParts[2 + std::clamp(cfg.mawTongue, 0, 2)]);
-			mawSay(std::format("On: DeepFit's maw with the {} tongue.", kTongueNames[std::clamp(cfg.mawTongue, 0, 2)]));
+			next.push_back(g_mawParts[kind * 5]);
+			next.push_back(g_mawParts[kind * 5 + 1]);
+			next.push_back(g_mawParts[kind * 5 + 2 + std::clamp(cfg.mawTongue, 0, 2)]);
+			mawSay(std::format("On: DeepFit's {} maw with the {} tongue.", kMawNames[kind], kTongueNames[std::clamp(cfg.mawTongue, 0, 2)]));
 		} else {
-			if (!found)
-				mawSay("DeepFit.esp is not in your load order - switch it on to use DeepFit's maw.");
-			else if (!argonian || !male)
-				mawSay("Not on this character: DeepFit's maw is for Argonian men for now.");
+			if (kind < 0 || !male)
+				mawSay("Not on this character: DeepFit's maws are for Argonian and human men (High Poly Head) for now.");
+			else if (!found)
+				mawSay("DeepFit.esp is not in your load order (or is an old one) - switch it on to use DeepFit's maw.");
 			else
 				mawSay("Off: your own mouth.");
 			if (!have)
@@ -4584,8 +4776,14 @@ namespace
 			const std::string& keys = cfg.mawRestore;
 			while (start <= keys.size() && !keys.empty()) {
 				auto end = keys.find(',', start);
-				if (auto* hp = partFromKey(keys.substr(start, end == std::string::npos ? std::string::npos : end - start)))
-					back.push_back(hp);
+				if (auto* hp = partFromKey(keys.substr(start, end == std::string::npos ? std::string::npos : end - start))) {
+					std::string m = hp->GetModel() ? hp->GetModel() : "";
+					for (auto& ch : m)
+						ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+					const bool argMouth = m.find("argonian") != std::string::npos || m.find("degenmaw") != std::string::npos;
+					if (kind < 0 || argMouth == (kind == 0))
+						back.push_back(hp);
+				}
 				if (end == std::string::npos)
 					break;
 				start = end + 1;
@@ -4644,17 +4842,17 @@ namespace
 	{
 		auto* root = pc ? pc->Get3D(false) : nullptr;
 		auto* base = pc ? pc->GetActorBase() : nullptr;
-		if (!root || !g_mawParts[0])
+		if (!root || !(g_mawSet[0] || g_mawSet[1]))
 			return;
 		traverse(faceRoot(root), [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
 			if (!g || !o->name.c_str())
 				return;
 			bool tongue = false, mine = false;
-			for (int i = 0; i < 5; ++i)
-				if (i != 1 && g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
+			for (int i = 0; i < 10; ++i)
+				if (i % 5 != 1 && g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
 					mine = true;
-					tongue = i >= 2;
+					tongue = i % 5 >= 2;
 				}
 			if (!mine)
 				return;
@@ -4691,6 +4889,39 @@ namespace
 }
 
 void DeepFit::RequestMawUpdate() { g_mawDirty = true; }
+
+// 0.6.6: the static beard parts DeepFit made an expression .tri for (StaticBeards.txt) - named in their head parts now, before
+// any face is built, so the game animates them
+void DeepFit::LinkStaticBeards()
+{
+	std::ifstream in(kStaticList);
+	std::string   line;
+	int           n = 0;
+	auto*         dh = TESDataHandler::GetSingleton();
+	while (dh && std::getline(in, line)) {
+		while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+			line.pop_back();
+		const auto eq = line.find('='), bar = line.find('|');
+		if (eq == std::string::npos || bar == std::string::npos || bar > eq)
+			continue;
+		const std::string rel = line.substr(eq + 1);
+		BGSHeadPart*      hp = nullptr;
+		try {
+			hp = dh->LookupForm<BGSHeadPart>(static_cast<FormID>(std::stoul(line.substr(bar + 1, eq - bar - 1), nullptr, 16)), line.substr(0, bar));
+		} catch (...) {
+		}
+		std::error_code ec;
+		if (!hp || !std::filesystem::exists(std::filesystem::path("Data\\meshes") / rel, ec))
+			continue;
+		const char* own = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+		if (own && *own)
+			continue;   // it has one of its own now
+		hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].SetModel(rel.c_str());
+		++n;
+	}
+	if (n)
+		logs::info("DeepFit: beards - {} static beard part(s) given their expression files", n);
+}
 
 std::string DeepFit::MawText()
 {
