@@ -52,6 +52,15 @@ struct Config
 	float gagTime = 0.9f;
 	float shapeRidge = 0.6f;       // 0.4.0: a ridged schlong's ridge down his throat (units)
 	float shapeKnob = 0.7f;        // 0.4.0: a segmented schlong's knobs (units)
+	// 0.6.5: DeepFit's own Argonian maw (DeepFit.esp) on the player, its tongue and colours
+	bool        mawOn = true;
+	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked
+	float       mawColour[3] = { 0.55f, 0.17f, 0.22f };   // the inside of the mouth
+	float       tongueColour[3] = { 0.80f, 0.38f, 0.48f };
+	bool        mawSkinSmart = false;                  // colours from his skin (with Anatomica)
+	float       mawHueShift = -80.0f, tongueHueShift = -160.0f;   // how far round the colour wheel from his skin (degrees)
+	std::string mawRestore;                            // the mouth he had before (plugin|id, ...), given back when it is switched off
+	bool  sceneOnly = true;        // 0.6.5: mouths fitted only in an OStim / SexLab scene (off: whenever a partner is close)
 	bool  malesOnly = true;        // 0.3.7: only male mouths are fitted (women keep SMP Head's own physics / PPA)
 	bool  throatShape = true;      // 0.3.5: DF_ThroatFill1-10 / DF_Throat1-10 follow the schlong's own shape (thickness along it)
 	float throatBand = 0.6f;       // 0.3.5: units of shaft per throat band (10 bands, from ThroatFrom deep)

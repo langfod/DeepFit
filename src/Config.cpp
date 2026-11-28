@@ -107,6 +107,20 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "ThroatFull") fl(throatFull);
 		else if (k == "ThroatShape") bl(throatShape);
 		else if (k == "MalesOnly") bl(malesOnly);
+		else if (k == "SceneOnly") bl(sceneOnly);
+		else if (k == "MawOn") bl(mawOn);
+		else if (k == "MawTongue") { try { mawTongue = std::clamp(std::stoi(v), 0, 2); } catch (...) {} }
+		else if (k == "MawColour" || k == "TongueColour") {   // "r, g, b" (0-1)
+			float* dst = k == "MawColour" ? mawColour : tongueColour;
+			float  c[3];
+			if (std::sscanf(v.c_str(), "%f , %f , %f", &c[0], &c[1], &c[2]) == 3)
+				for (int q = 0; q < 3; ++q)
+					dst[q] = std::clamp(c[q], 0.0f, 1.0f);
+		}
+		else if (k == "MawSkinSmart") bl(mawSkinSmart);
+		else if (k == "MawHueShift") fl(mawHueShift);
+		else if (k == "TongueHueShift") fl(tongueHueShift);
+		else if (k == "MawRestore") mawRestore = v;
 		else if (k == "ThroatAxisFit") bl(throatAxisFit);
 		else if (k == "GuessRigs") bl(guessRigs);
 		else if (k == "TeethMove") { try { teethMove = std::clamp(std::stoi(v), 0, 2); } catch (...) {} }
@@ -252,6 +266,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 	std::vector<std::pair<std::string, std::string>> kv;
 	auto f2 = [](float v) { char b[32]; std::snprintf(b, sizeof(b), "%.2f", v); return std::string(b); };
 	auto b2 = [](bool v) { return std::string(v ? "1" : "0"); };
+	auto c3 = [](const float* c) { char b[64]; std::snprintf(b, sizeof(b), "%.3f, %.3f, %.3f", c[0], c[1], c[2]); return std::string(b); };
 	kv = {
 		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) },
 		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) },
@@ -262,7 +277,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "MouthExtra", f2(mouthExtra) }, { "JawUnits", f2(jawUnits) }, { "LipUnits", f2(lipUnits) }, { "WidenUnits", f2(widenUnits) },
 		{ "MorphMax", f2(morphMax) }, { "MorphLerpMs", std::to_string(morphLerpMs) }, { "ThroatMorphs", b2(throatMorphs) },
 		{ "ThroatMorphMax", f2(throatMorphMax) }, { "ThroatFrom", f2(throatFrom) }, { "ThroatFull", f2(throatFull) },
-		{ "MalesOnly", b2(malesOnly) }, { "ThroatAxisFit", b2(throatAxisFit) },
+		{ "MalesOnly", b2(malesOnly) }, { "SceneOnly", b2(sceneOnly) }, { "ThroatAxisFit", b2(throatAxisFit) },
 		{ "GuessRigs", b2(guessRigs) }, { "AnyMeshAtLips", b2(anyMeshAtLips) },
 		{ "TeethMove", std::to_string(teethMove) }, { "TeethHide", b2(teethHide) }, { "TeethDown", f2(teethDown) }, { "TeethBack", f2(teethBack) }, { "TeethParts", teethParts },
 		{ "FaceReact", b2(faceReact) }, { "FaceEyes", f2(faceEyes) }, { "FaceBrows", f2(faceBrows) }, { "FaceGag", f2(faceGag) },
@@ -284,6 +299,8 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "ExtraPush", b2(extraPush) }, { "ExtraDepth", f2(extraDepth) }, { "ExtraChance", f2(extraChance) }, { "ExtraHold", f2(extraHold) }, { "ExtraSwell", f2(extraSwell) },
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },
+		{ "MawOn", b2(mawOn) }, { "MawTongue", std::to_string(mawTongue) }, { "MawColour", c3(mawColour) }, { "TongueColour", c3(tongueColour) },
+		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "MawRestore", mawRestore },
 	};
 	if (lookOnly) {
 		std::vector<std::pair<std::string, std::string>> out;
@@ -442,7 +459,18 @@ void Config::resetDefaults()
 		save();
 		return;
 	}
+	const Config keep = *this;   // 0.6.5: the maw's settings are on their own page - kept
 	*this = Config{};
+	mawOn = keep.mawOn;
+	mawTongue = keep.mawTongue;
+	mawSkinSmart = keep.mawSkinSmart;
+	mawHueShift = keep.mawHueShift;
+	tongueHueShift = keep.tongueHueShift;
+	mawRestore = keep.mawRestore;
+	for (int q = 0; q < 3; ++q) {
+		mawColour[q] = keep.mawColour[q];
+		tongueColour[q] = keep.tongueColour[q];
+	}
 	raceStrength = races;
 	megaKey = key;
 	megaKeyMods = mods;

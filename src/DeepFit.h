@@ -35,6 +35,8 @@ namespace DeepFit
 	Preview& GetPreview();
 	void     RequestHeadReload();
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
+	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame
+	std::string MawText();       // 0.6.5: what the maw is doing on the player (the menu)
 	void     RequestPlayerRefresh();  // 0.4.7: his head looked at again (after a race / head change), next frame     // 0.4.6: read the head profiles again (on the game's thread, next frame)
 	std::string PlayerHeadText();
 	std::string PlayerBeardText();   // 0.5.0: the player's beards and whether each can move    // 0.4.6: which head profile the player's head uses, and its bones found

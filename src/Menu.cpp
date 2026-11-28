@@ -810,6 +810,53 @@ namespace DeepFit::Menu
 				c.save();
 		}
 
+		// 0.6.5: DeepFit's own Argonian maw - on / off, its tongue, and the colours of the inside of the mouth and the tongue
+		void __stdcall DrawMawColour()
+		{
+			auto& c = Config::get();
+			bool  ch = false, again = false;
+			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own Argonian maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, and only on an Argonian man; other races' mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
+			ImGuiMCP::Separator();
+			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
+			if (Check("Use DeepFit's Argonian maw", &c.mawOn)) {
+				ch = true;
+				again = true;
+			}
+			Help("On: your mouth (DegenMaw or the game's own) is swapped for DeepFit's maw - a full mouth inside, its teeth and a tongue you choose - and your face is built again. Off: your own mouth is given back. Switch it off and save before you remove DeepFit.esp.");
+			const char* tongues[] = { T("Normal"), T("Long"), T("Forked") };
+			if (ImGuiMCP::Combo(T("Tongue"), &c.mawTongue, tongues, 3)) {
+				ch = true;
+				again = true;
+			}
+			Help("The tongue in the maw. All three stay inside the mouth.");
+			Section("Colours");
+			if (DeepFit::AnatomicaFound()) {
+				ch |= Check("Match my skin (Anatomica)", &c.mawSkinSmart);
+				Help("The mouth and tongue colours are picked from your skin colour: turned round the colour wheel by the amounts below, so a red Argonian gets a purple mouth and a blue tongue. Off: the colours below are used as they are.");
+			}
+			const bool smart = c.mawSkinSmart && DeepFit::AnatomicaFound();
+			if (smart) {
+				ch |= Slider("Mouth: hue from my skin", &c.mawHueShift, -180.0f, 180.0f, "%.0f deg");
+				ch |= Slider("Tongue: hue from my skin", &c.tongueHueShift, -180.0f, 180.0f, "%.0f deg");
+			} else {
+				ch |= ImGuiMCP::ColorEdit3(T("Inside of the mouth"), c.mawColour);
+				ch |= ImGuiMCP::ColorEdit3(T("Tongue colour"), c.tongueColour);
+				if (ImGuiMCP::Button(T("Default colours"))) {
+					const Config d{};
+					for (int q = 0; q < 3; ++q) {
+						c.mawColour[q] = d.mawColour[q];
+						c.tongueColour[q] = d.tongueColour[q];
+					}
+					ch = true;
+				}
+			}
+			Help("Colours show at once on your character.");
+			if (ch)
+				c.save();
+			if (again)
+				DeepFit::RequestMawUpdate();
+		}
+
 		void __stdcall DrawTesting()
 		{
 			ImGuiMCP::TextWrapped("%s", T("A made-up schlong goes into the player's mouth, so you can tune the mouth and throat here without starting a scene. Not saved - switch it off when done. Needs a head built for DeepFit on the player."));
@@ -889,6 +936,8 @@ namespace DeepFit::Menu
 				ch = true;
 			}
 			Help("Also fits women whose head is built for DeepFit (its mouth bones, weights and throat morphs), with their own settings - the \"Women's heads\" drop-down at the bottom of each page, saved to DeepFit_Female.ini. Off: only men's mouths.");
+			ch |= Check("Only in OStim / SexLab scenes", &c.sceneOnly);
+			Help("On: DeepFit only works on actors in an OStim or SexLab scene (and for a few seconds after, while the mouth closes) - nobody else is looked at, which keeps it light. Off: any mouth with a partner close by is fitted (other scene mods, the test page aside).");
 			ch |= Check("Guess unknown skeletons", &c.guessRigs);
 			Help("A partner whose skeleton DeepFit does not know: his schlong bones are found from their names (Penis, Dick, Cock, Genital, Shaft, Knot, or the short \"XD 2\" style many rigs use).");
 			ch |= Check("Read his schlong where PPA aims it", &c.readAfterPpa);
@@ -1001,6 +1050,7 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Throat", DrawThroat);
 		SKSEMenuFramework::AddSectionItem("Beards", DrawBeards);   // 0.5.0
 		SKSEMenuFramework::AddSectionItem("Sounds", DrawSounds);
+		SKSEMenuFramework::AddSectionItem("Mouth colour", DrawMawColour);   // 0.6.5
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
 		SKSEMenuFramework::AddSectionItem("Info", DrawInfo);
 		logs::info("DeepFit: settings pages added to the SKSE Menu Framework");

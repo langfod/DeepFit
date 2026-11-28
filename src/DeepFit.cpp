@@ -1,3 +1,4 @@
+#include <excpt.h>
 #include <unordered_set>
 #include <functional>
 #include <cctype>
@@ -473,6 +474,40 @@ namespace
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
 	std::unordered_map<FormID, Partner>  g_partners;
+
+	// 0.6.5: who is in an OStim / SexLab scene - only they are fitted (SceneOnly)
+	TESFaction*                        g_sceneFac[4]{};
+	double                             g_sceneFacAt = -1e9;
+	std::unordered_map<FormID, double> g_sceneSeen;   // when each was last seen in one
+	bool inSexScene(Actor* a)
+	{
+		if (!a)
+			return false;
+		bool any = false;
+		for (auto* f : g_sceneFac)
+			any |= f != nullptr;
+		if (!any && g_clock - g_sceneFacAt > 10.0) {   // (again later: looked up before the game's data was there)
+			g_sceneFacAt = g_clock;
+			if (auto* dh = TESDataHandler::GetSingleton()) {
+				g_sceneFac[0] = dh->LookupForm<TESFaction>(0xD93, "OStim.esp");     // OStimExcitementFaction (everyone in a scene)
+				g_sceneFac[1] = dh->LookupForm<TESFaction>(0xEA7, "OStim.esp");     // OStimAnyOralActorFaction
+				g_sceneFac[2] = dh->LookupForm<TESFaction>(0xEA8, "OStim.esp");     // OStimAnyOralTargetFaction
+				g_sceneFac[3] = dh->LookupForm<TESFaction>(0xE50F, "SexLab.esm");   // SexLabAnimatingFaction
+				static bool told = false;
+				if (!told && (g_sceneFac[0] || g_sceneFac[3])) {
+					told = true;
+					logs::info("DeepFit: scenes are read from{}{}", g_sceneFac[0] ? " OStim" : "", g_sceneFac[3] ? " SexLab" : "");
+				} else if (!told && g_clock > 60.0) {
+					told = true;
+					logs::warn("DeepFit: neither OStim nor SexLab found - with \"Only in OStim / SexLab scenes\" on, no mouth is fitted");
+				}
+			}
+		}
+		for (auto* f : g_sceneFac)
+			if (f && a->IsInFaction(f))
+				return true;
+		return false;
+	}
 	// 0.4.5: his schlong's bones as they were at the start of this frame - last frame's final pose, after PPA bent it into
 	// the mouth (PPA does that in its own late hook, after DeepFit had read the animation's pose: a canine aimed into his
 	// mouth on screen was read 25 units off and the mouth never opened)
@@ -594,22 +629,57 @@ namespace
 
 	// ------------------------------------------------------------------ receiver cache
 
+	// 0.6.5: a skin's bone list read under a guard - a mesh being swapped (an outfit or item put on or taken off, a face
+	// rebuilt) can be read while the game is replacing it, its bone slots then pointing at freed memory: a tester's game
+	// closed reading a lip bone's name through one (access violation, outside any scene)
+	int readSkinBones(NiSkinInstance* si, NiAVObject** out, int cap)
+	{
+		__try {
+			if (!si || !si->bones || !si->skinData)
+				return 0;
+			const std::uint32_t nb = si->skinData->bones;
+			int                 n = 0;
+			for (std::uint32_t i = 0; i < nb && n < cap; ++i)
+				if (auto* b = si->bones[i])
+					out[n++] = b;
+			return n;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return 0;
+		}
+	}
+
+	int matchSpecGuarded(const NiAVObject* o, const std::vector<HeadSpec>& specs)   // 0.6.5: see above
+	{
+		__try {
+			return o ? matchSpec(o->name.c_str(), specs) : -1;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return -1;
+		}
+	}
+
+	// 0.6.5: his face's meshes only (where the lip bones are) - not every item he wears
+	NiAVObject* faceRoot(NiAVObject* root)
+	{
+		if (!root)
+			return nullptr;
+		if (auto* f = root->GetObjectByName("BSFaceGenNiNodeSkinned"))
+			return f;
+		return root;
+	}
+
 	// 0.4.9: every bone a mesh of his is skinned to now. A rebuilt face can leave old copies of his lip bones hung on his
 	// skeleton - they still move with his head, but his face is no longer drawn with them: a canine scene read his mouth
 	// ~24 units off his lips (under his chin) until "Refresh my head", and the mouth never opened
 	void skinnedBones(NiAVObject* root, std::unordered_set<const NiAVObject*>& out)
 	{
-		traverse(root, [&](NiAVObject* o) {
+		static thread_local std::vector<NiAVObject*> buf(1024);
+		traverse(faceRoot(root), [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
-			if (!g)
+			if (!g || !o->parent)   // 0.6.5: not one being taken off
 				return;
-			auto* si = g->GetGeometryRuntimeData().skinInstance.get();
-			if (!si || !si->bones || !si->skinData)
-				return;
-			const std::uint32_t nb = si->skinData->bones;
-			for (std::uint32_t i = 0; i < nb; ++i)
-				if (si->bones[i])
-					out.insert(si->bones[i]);
+			const int n = readSkinBones(g->GetGeometryRuntimeData().skinInstance.get(), buf.data(), static_cast<int>(buf.size()));
+			for (int i = 0; i < n; ++i)
+				out.insert(buf[i]);
 		});
 	}
 
@@ -627,13 +697,15 @@ namespace
 			const bool live = r.head && r.head->parent && up.valid && up.node && up.node->parent && up.node->parent == up.parent.get() &&
 			                  len(up.node->world.translate - r.head->world.translate) < 40.0f;
 			bool stale = false;
-			if (live && g_clock - r.skinCheckAt > 0.5) {   // 0.4.9: still the lip bones his face is drawn with?
+			// 0.6.5: only in a scene (or the test page) - outside one his mouth is not fitted, and the check is done again
+			// on the scene's first frame
+			if (live && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.5) {   // 0.4.9: still the lip bones his face is drawn with?
 				r.skinCheckAt = g_clock;
 				std::unordered_set<const NiAVObject*> skin;
 				skinnedBones(root, skin);
 				bool anyLip = false;
 				for (auto* b : skin)
-					if (b && matchSpec(b->name.c_str(), r.specs) == kUpperCenter) {
+					if (b && matchSpecGuarded(b, r.specs) == kUpperCenter) {
 						anyLip = true;
 						break;
 					}
@@ -2560,7 +2632,7 @@ namespace
 				(void)mhp;
 			}
 		}
-		traverse(root, [&](NiAVObject* o) {
+		traverse(faceRoot(root), [&](NiAVObject* o) {   // 0.6.5: his face's meshes only
 			auto* geo = o ? o->AsGeometry() : nullptr;
 			auto* si = geo ? geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 			const std::uint32_t nb = si && si->skinData ? si->skinData->bones : 0;
@@ -4388,6 +4460,242 @@ namespace
 	std::atomic<bool> g_reloadHeads{ false };
 	std::atomic<bool> g_refreshPlayer{ false };
 	std::atomic<bool> g_beardHandOver{ false };   // 0.6.4
+
+	// ------------------------------------------------------------------ 0.6.5: DeepFit's own Argonian maw (DeepFit.esp)
+	// Its head parts (the inside of the mouth, its teeth and three tongues) take the place of his own mouth on the player,
+	// and his face is built again. The inside and the tongue are drawn with the skin-tint shader: DeepFit sets their colour.
+	std::atomic<bool> g_mawDirty{ true };   // the menu changed something - looked at again next frame
+	NiAVObject*       g_mawRoot = nullptr;   // the player's 3D it was last looked at on
+	double            g_mawTintAt = -1e9;
+	std::mutex        g_mawLock;
+	std::string       g_mawText = "Not looked at yet (load a game).";
+	constexpr const char* kMawPlugin = "DeepFit.esp";
+	BGSHeadPart*      g_mawParts[5]{};   // the maw, its teeth, the normal / long / forked tongue
+	const char* const kTongueNames[3] = { "normal", "long", "forked" };
+
+	void mawSay(std::string t)
+	{
+		std::lock_guard lk(g_mawLock);
+		if (t != g_mawText && Config::get().debugLog)
+			logs::info("DeepFit: maw - {}", t);
+		g_mawText = std::move(t);
+	}
+	bool mawFound()
+	{
+		if (g_mawParts[0])
+			return true;
+		if (auto* dh = TESDataHandler::GetSingleton())
+			for (int i = 0; i < 5; ++i)
+				g_mawParts[i] = dh->LookupForm<BGSHeadPart>(0x800 + i, kMawPlugin);
+		for (auto* p : g_mawParts)
+			if (!p) {
+				g_mawParts[0] = nullptr;
+				return false;
+			}
+		return true;
+	}
+	bool isMawPart(const BGSHeadPart* hp)
+	{
+		for (auto* p : g_mawParts)
+			if (hp && p == hp)
+				return true;
+		return false;
+	}
+	bool isMouthPart(const BGSHeadPart* hp)   // his own mouth (and its teeth): a "misc" part with mouth or teeth in its mesh
+	{
+		if (!hp || isMawPart(hp) || hp->type.get() != BGSHeadPart::HeadPartType::kMisc || !hp->GetModel())
+			return false;
+		std::string m = hp->GetModel();
+		for (auto& ch : m)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+		return m.find("mouth") != std::string::npos || m.find("teeth") != std::string::npos;
+	}
+	std::string partKey(const BGSHeadPart* hp)
+	{
+		auto* f = hp ? hp->GetFile(0) : nullptr;
+		return f ? std::format("{}|{:X}", f->GetFilename(), hp->GetLocalFormID()) : std::string();
+	}
+	BGSHeadPart* partFromKey(const std::string& k)
+	{
+		auto bar = k.find('|');
+		auto* dh = TESDataHandler::GetSingleton();
+		if (bar == std::string::npos || !dh)
+			return nullptr;
+		try {
+			return dh->LookupForm<BGSHeadPart>(static_cast<FormID>(std::stoul(k.substr(bar + 1), nullptr, 16)), k.substr(0, bar));
+		} catch (...) {
+			return nullptr;
+		}
+	}
+	// on or off, and which tongue, as the settings say (only a man of an Argonian race for now); true = his face changed
+	bool applyMaw(PlayerCharacter* pc)
+	{
+		auto& cfg = Config::get();
+		auto* base = pc ? pc->GetActorBase() : nullptr;
+		if (!base)
+			return false;
+		const bool found = mawFound();
+		std::string race;
+		if (auto* rc = pc->GetRace(); rc && rc->GetFormEditorID())
+			race = rc->GetFormEditorID();
+		const bool argonian = race.find("Argonian") != std::string::npos;
+		const bool male = base->GetSex() == SEX::kMale;
+		std::vector<BGSHeadPart*> cur;
+		for (std::int8_t i = 0; base->headParts && i < base->numHeadParts; ++i)
+			if (base->headParts[i])
+				cur.push_back(base->headParts[i]);
+		bool have = false;
+		for (auto* hp : cur)
+			have |= isMawPart(hp);
+		const bool want = cfg.mawOn && found && argonian && male;
+		std::vector<BGSHeadPart*> next;
+		if (want) {
+			std::string restore;
+			for (auto* hp : cur) {
+				if (isMouthPart(hp)) {
+					restore += (restore.empty() ? "" : ",") + partKey(hp);
+					continue;
+				}
+				if (!isMawPart(hp))
+					next.push_back(hp);
+			}
+			if (!have && !restore.empty() && restore != cfg.mawRestore) {   // the mouth he had, given back when it is switched off
+				cfg.mawRestore = restore;
+				cfg.save();
+			}
+			next.push_back(g_mawParts[0]);
+			next.push_back(g_mawParts[1]);
+			next.push_back(g_mawParts[2 + std::clamp(cfg.mawTongue, 0, 2)]);
+			mawSay(std::format("On: DeepFit's maw with the {} tongue.", kTongueNames[std::clamp(cfg.mawTongue, 0, 2)]));
+		} else {
+			if (!found)
+				mawSay("DeepFit.esp is not in your load order - switch it on to use DeepFit's maw.");
+			else if (!argonian || !male)
+				mawSay("Not on this character: DeepFit's maw is for Argonian men for now.");
+			else
+				mawSay("Off: your own mouth.");
+			if (!have)
+				return false;
+			for (auto* hp : cur)
+				if (!isMawPart(hp))
+					next.push_back(hp);
+			std::vector<BGSHeadPart*> back;   // his old mouth (or his race's)
+			std::size_t start = 0;
+			const std::string& keys = cfg.mawRestore;
+			while (start <= keys.size() && !keys.empty()) {
+				auto end = keys.find(',', start);
+				if (auto* hp = partFromKey(keys.substr(start, end == std::string::npos ? std::string::npos : end - start)))
+					back.push_back(hp);
+				if (end == std::string::npos)
+					break;
+				start = end + 1;
+			}
+			if (back.empty())
+				if (auto* rc = pc->GetRace(); rc && rc->faceRelatedData[base->GetSex() == SEX::kFemale ? 1 : 0])
+					if (auto* list = rc->faceRelatedData[base->GetSex() == SEX::kFemale ? 1 : 0]->headParts)
+						for (auto* hp : *list)
+							if (isMouthPart(hp))
+								back.push_back(hp);
+			next.insert(next.end(), back.begin(), back.end());
+		}
+		if (next == cur)
+			return false;
+		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
+		std::copy(next.begin(), next.end(), arr);
+		auto* old = base->headParts;
+		base->headParts = arr;
+		base->numHeadParts = static_cast<std::int8_t>(next.size());
+		if (old)
+			RE::free(old);
+		logs::info("DeepFit: maw {} on the player ({} head parts) - his face is built again", want ? "put" : "taken off", next.size());
+		return true;
+	}
+	// hue turned round the colour wheel by deg, given at least some colour, at this brightness
+	NiColor turnHue(float r, float g, float b, float deg, float val)
+	{
+		const float mx = std::max({ r, g, b }), mn = std::min({ r, g, b }), d = mx - mn;
+		float       h = 0.0f;
+		if (d > 1e-5f)
+			h = mx == r ? std::fmod((g - b) / d, 6.0f) : mx == g ? (b - r) / d + 2.0f : (r - g) / d + 4.0f;
+		h = std::fmod(h * 60.0f + deg + 720.0f, 360.0f);
+		const float s = std::clamp(mx > 1e-5f ? d / mx : 0.0f, 0.45f, 0.85f);
+		const float c = val * s, x = c * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f)), m = val - c;
+		float       rr = 0, gg = 0, bb = 0;
+		if (h < 60) rr = c, gg = x;
+		else if (h < 120) rr = x, gg = c;
+		else if (h < 180) gg = c, bb = x;
+		else if (h < 240) gg = x, bb = c;
+		else if (h < 300) rr = x, bb = c;
+		else rr = c, bb = x;
+		return NiColor(rr + m, gg + m, bb + m);
+	}
+	NiColor mawColour(TESNPC* base, bool tongue)
+	{
+		const auto& cfg = Config::get();
+		if (cfg.mawSkinSmart && g_anatomica && base) {   // from his skin (Anatomica installed)
+			const auto& sk = base->bodyTintColor;
+			if (sk.red + sk.green + sk.blue > 0)
+				return turnHue(sk.red / 255.0f, sk.green / 255.0f, sk.blue / 255.0f, tongue ? cfg.tongueHueShift : cfg.mawHueShift, tongue ? 0.75f : 0.55f);
+		}
+		const float* c = tongue ? cfg.tongueColour : cfg.mawColour;
+		return NiColor(c[0], c[1], c[2]);
+	}
+	void tintMaw(PlayerCharacter* pc)
+	{
+		auto* root = pc ? pc->Get3D(false) : nullptr;
+		auto* base = pc ? pc->GetActorBase() : nullptr;
+		if (!root || !g_mawParts[0])
+			return;
+		traverse(faceRoot(root), [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || !o->name.c_str())
+				return;
+			bool tongue = false, mine = false;
+			for (int i = 0; i < 5; ++i)
+				if (i != 1 && g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
+					mine = true;
+					tongue = i >= 2;
+				}
+			if (!mine)
+				return;
+			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get());
+			if (lsp && lsp->material && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
+				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = mawColour(base, tongue);
+		});
+	}
+	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
+	void updateMaw()
+	{
+		auto* pc = PlayerCharacter::GetSingleton();
+		auto* root = pc ? pc->Get3D(false) : nullptr;
+		if (!pc || !root)
+			return;
+		if (auto* ui = UI::GetSingleton(); ui && ui->IsMenuOpen("RaceSex Menu")) {   // not while RaceMenu has his face
+			g_mawRoot = nullptr;
+			return;
+		}
+		if (g_mawDirty.exchange(false) || root != g_mawRoot) {
+			g_mawRoot = root;
+			if (applyMaw(pc)) {
+				pc->DoReset3D(false);
+				g_mawRoot = nullptr;
+				return;
+			}
+			g_mawTintAt = -1e9;
+		}
+		if (g_clock - g_mawTintAt > 0.5) {
+			g_mawTintAt = g_clock;
+			tintMaw(pc);
+		}
+	}
+}
+
+void DeepFit::RequestMawUpdate() { g_mawDirty = true; }
+
+std::string DeepFit::MawText()
+{
+	std::lock_guard lk(g_mawLock);
+	return g_mawText;
 }
 
 void DeepFit::RequestPlayerRefresh() { g_refreshPlayer = true; }
@@ -4533,6 +4841,7 @@ void DeepFit::OnFrame(float delta)
 	if (g_tngAsk.exchange(false))
 		askTng();   // 0.4.0: TNG's sizes (again when the test page asks)
 
+	updateMaw();   // 0.6.5
 	// collect loaded actors
 	std::vector<Actor*> actors;
 	if (auto* pc = PlayerCharacter::GetSingleton())
@@ -4546,6 +4855,21 @@ void DeepFit::OnFrame(float delta)
 	}
 	for (auto& [id, p] : g_partners)
 		p.skinnedThisFrame = false;
+	// 0.6.5: SceneOnly - only actors in a scene are fitted (and for a few seconds after, while the mouth eases shut) and
+	// only they count as partners; the rest keep only their rigged mouth and beards (both looked at every second or so)
+	std::unordered_set<Actor*> live, fitted;
+	for (auto* a : actors) {
+		const bool now = !cfg.sceneOnly || inSexScene(a) || (g_preview.on && a->IsPlayerRef());
+		auto&      t = g_sceneSeen[a->GetFormID()];
+		if (now) {
+			if (cfg.sceneOnly && cfg.debugLog && g_clock - t > 6.0)
+				logs::info("DeepFit: {:08X} ({}) is in a scene - fitted", a->GetFormID(), a->GetDisplayFullName());
+			t = g_clock;
+			live.insert(a);
+		}
+		if (now || (t > 0.0 && g_clock - t < 6.0))
+			fitted.insert(a);
+	}
 
 	int nRecv = 0, nShaft = 0;
 	for (auto* recv : actors) {
@@ -4557,6 +4881,14 @@ void DeepFit::OnFrame(float delta)
 					logs::info("DeepFit: {:08X} ({}) is a woman - not fitted while \"Women's heads too\" is off", recv->GetFormID(), recv->GetDisplayFullName());
 				continue;
 			}
+		}
+		if (!fitted.contains(recv)) {   // 0.6.5: not in a scene - his mouth only kept rigged, his beards kept
+			if (auto* r0 = getReceiver(recv, delta)) {
+				r0->inScene = false;
+				rigMouth(*r0, recv, delta);
+				beardsFor(*r0, recv, delta);
+			}
+			continue;
 		}
 		auto* r = getReceiver(recv, delta);
 		if (!r) {
@@ -4587,7 +4919,7 @@ void DeepFit::OnFrame(float delta)
 		Partner*              mainP = nullptr;
 		std::size_t           mainN = 0;
 		for (auto* other : actors) {
-			if (other == recv)
+			if (other == recv || !live.contains(other))   // 0.6.5: partners in a scene only
 				continue;
 			NiPoint3 dpos = other->GetPosition() - headPos;
 			if (len(dpos) > cfg.maxPartnerDistance)
