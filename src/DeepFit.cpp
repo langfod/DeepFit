@@ -2372,7 +2372,9 @@ namespace
 			// than the lip - the lower teeth poked out through the bottom lip)
 			static const char* kBot[] = { "Bottom Lip Center", "Bottom Lip Left", "Bottom Lip Right" };
 			r.mouthNodes[kTeethLowerNode]->local = NiTransform();
-			r.mouthNodes[kTeethLowerNode]->local.translate = avg(kBot, std::size(kBot));
+			// 0.6.1: ... and the front of his jaw, as the gums round them move (about half the bottom lip and a quarter of
+			// the jaw - on the lip alone they stayed up in the air over the gums when the jaw dropped)
+			r.mouthNodes[kTeethLowerNode]->local.translate = avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.25f;
 		}
 		// the tongue: on the shaft's underside (down, or up to it), and - 0.5.5 - licking forward along it now and then
 		r.tongueCur += (r.tongueWant - r.tongueCur) * (1.0f - std::exp(-delta * 10.0f));
@@ -2386,7 +2388,9 @@ namespace
 			r.mouthNodes[3]->local = NiTransform();
 			// 0.5.9: on top of where the middle of his lower jaw went (the tongue lies on the floor of his mouth - the
 			// tongue alone was pushed while the floor went with the jaw, and they went through each other)
-			r.mouthNodes[3]->local.translate = r.mouthNodes[1]->local.translate + (H.rotate.Transpose() * (r.fz * -r.tongueCur + r.fy * r.tongueFwd)) * (1.0f / hs);
+			// 0.6.1: by the floor's share of the jaw (under the tongue the floor is on the jaw's bones about 45% - the tongue
+			// on all of it dropped through the floor of his mouth and out of sight)
+			r.mouthNodes[3]->local.translate = r.mouthNodes[1]->local.translate * 0.45f + (H.rotate.Transpose() * (r.fz * -r.tongueCur + r.fy * r.tongueFwd)) * (1.0f / hs);
 		}
 		for (auto& n : r.mouthNodes)
 			n->world = r.head->world * n->local;
