@@ -217,6 +217,7 @@ namespace
 		// 0.4.0: how he moves in the mouth (lip drag, the face, gag / gulp by themselves, the mouth after he pulls out)
 		bool                  full = false;          // the shaft in his mouth this frame
 		float                 depthPrev = -1.0f, vel = 0.0f, drag = 0.0f, dragWant = 0.0f, depthK = 0.0f;
+		float                 faceEyesCur = 0.0f, faceBrowsCur = 0.0f;   // 0.6.4: the eyes / brows eased (not every stroke)
 		bool                  wasIn = false, recoverGulped = true;
 		double                leftAt = -1e9, extAt = -1e9;   // when it left his mouth; Anatomica's last gag / gulp
 		float                 leftJaw = 0.0f, holdT = 0.0f;
@@ -1864,7 +1865,9 @@ namespace
 					const float drop = std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f) * headJawDrop(r) * 0.75f + 0.5f * (target[jf] + target[jm]) * 0.9f;
 					const float top = rh.z - drop + cfg.tongueHeight;
 					// (0.5.5: and up to it, when the shaft is above it - the tongue stays on the shaft's underside)
-					r.tongueWant = std::clamp((top - (zMin - cfg.lipMargin)) * cfg.tonguePush, -cfg.tongueUp, cfg.tongueMax);
+					// (0.6.4: a DeepFit mouth's tongue only goes down - raised to meet the shaft it came up round it and through it,
+					// and the floor of the mouth, which now makes room for it, came up with it)
+					r.tongueWant = std::clamp((top - (zMin - cfg.lipMargin)) * cfg.tonguePush, 0.0f, cfg.tongueMax);
 					r.tongueLicks = true;
 				}
 			}
@@ -2195,7 +2198,9 @@ namespace
 			if (i == 2 || i == 3)
 				continue;
 			const float cur = vals[i];
-			if (std::fabs(cur - f.sent[i]) > 1e-3f)
+			// (0.6.4: only a real change counts as someone else's - the game eases these values between frames, and taking
+			// each small step as the new base made the eyes creep and jump)
+			if (std::fabs(cur - f.sent[i]) > 0.08f)
 				f.base[i] = cur;   // someone else set it since: that is what we go over
 			const float out = f.wanted ? std::max(f.base[i], f.want[i]) : f.base[i];
 			fg->modifierKeyFrame.SetValue(i, out);
@@ -2247,10 +2252,15 @@ namespace
 			if (cfg.faceReact) {
 				const double tk = g_clock - r.gagAt;
 				const float  gag = (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) ? std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * std::min(r.gagK, 1.0f) : 0.0f;
-				const float  eyes = std::clamp(cfg.faceEyes * r.depthK + cfg.faceGag * gag, 0.0f, 1.0f);
+				// 0.6.4: eased over about half a second - following the depth stroke by stroke, the eyelids fluttered
+				// open and shut with every thrust (the eyes "twitched"); a gag still shuts them quickly
+				const float ease = 1.0f - std::exp(-delta * 2.0f);
+				r.faceEyesCur += (std::clamp(cfg.faceEyes * r.depthK, 0.0f, 1.0f) - r.faceEyesCur) * ease;
+				r.faceBrowsCur += (std::clamp(cfg.faceBrows * r.depthK, 0.0f, 1.0f) - r.faceBrowsCur) * ease;
+				const float  eyes = std::clamp(r.faceEyesCur + cfg.faceGag * gag, 0.0f, 1.0f);
 				fw.want[0] = fw.want[1] = eyes;                                                       // blink left / right
 				fw.want[4] = fw.want[5] = std::clamp(cfg.faceGag * gag * 0.8f, 0.0f, 1.0f);           // brows in
-				fw.want[6] = fw.want[7] = std::clamp(cfg.faceBrows * r.depthK * (1.0f - gag), 0.0f, 1.0f);   // brows up
+				fw.want[6] = fw.want[7] = std::clamp(r.faceBrowsCur * (1.0f - gag), 0.0f, 1.0f);   // brows up
 			}
 			setFaceWant(act->GetFormID(), fw);
 		}
@@ -3560,7 +3570,33 @@ namespace
 	}
 
 	// the beard's own extension .tri: its expression .tri's vertices / triangles / UVs and DeepFit's morphs
-	void makeBeardTri(Receiver& r, BGSHeadPart* hp, Receiver::Beard& b)
+	// 0.6.4: MFEE reads its extension files once, at the game's start - a beard's file made later is handed to it now
+	// (its RegisterNewMorphData, then InitialMorphData on him so his face takes it), no restart
+	std::unordered_map<std::string, std::size_t> g_beardGiven;   // each beard file handed to MFEE: its size + a light checksum
+	bool g_beardForce = false;                                    // the Beards page's button: hand them over even if MFEE has them
+
+	void mfeeRegister(const std::string& base, const std::string& ext, Actor* act)
+	{
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || !act)
+			return;
+		const ActorHandle h = act->GetHandle();
+		const std::string what = ext;
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([h, what](const BSScript::Variable& v) {
+			const bool ok = v.IsBool() && v.GetBool();
+			if (Config::get().debugLog)
+				logs::info("DeepFit: beards - {} handed to MFEE now: {}", what, ok ? "taken" : "not taken (it follows from the next game start)");
+			auto* vm2 = BSScript::Internal::VirtualMachine::GetSingleton();
+			auto  a = h.get();
+			if (!vm2 || !a)
+				return;
+			BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
+			vm2->DispatchStaticCall("MuFacialExpressionExtended", "InitialMorphData", MakeFunctionArguments(static_cast<Actor*>(a.get())), none);
+		}));
+		vm->DispatchStaticCall("MuFacialExpressionExtended", "RegisterNewMorphData", MakeFunctionArguments(BSFixedString(base.c_str()), BSFixedString(ext.c_str())), cb);
+	}
+
+	void makeBeardTri(Receiver& r, BGSHeadPart* hp, Receiver::Beard& b, Actor* act)
 	{
 		const auto& cfg = Config::get();
 		const char* tri = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
@@ -3761,8 +3797,22 @@ namespace
 		}
 		const bool live = beardsAtStart().contains(lowerPath(tri));
 		beardIniLine(tri, ourRel, true);
+		// 0.6.4: a new or changed file handed to MFEE now (once each per game)
+		bool handed = false;
+		if (nm && (!(live && same) || (g_beardForce && act && act->IsPlayerRef()))) {
+			std::size_t sum = out.size();
+			for (std::size_t q = 0; q < out.size(); q += 97)
+				sum = sum * 131 + static_cast<unsigned char>(out[q]);
+			auto& g = g_beardGiven[ourRel];
+			if (g != sum) {
+				g = sum;
+				mfeeRegister(tri, ourRel, act);
+			}
+			handed = true;
+		}
 		b.state = !nm ? "nothing of it is over the moving part of the face" :
 		          live && same ? "follows the mouth (through MFEE)" :
+		          handed       ? "follows the mouth - handed to MFEE now (if MFEE takes it no restart is needed)" :
 		          live         ? "follows the mouth - its new settings after the next game start" :
 		                         "ready - follows the mouth from the next game start";
 	}
@@ -3913,12 +3963,14 @@ namespace
 				}
 				b.dist[i] = std::sqrt(bd[0]);
 			}
-			makeBeardTri(r, hp, b);   // 0.5.2
+			makeBeardTri(r, hp, b, act);   // 0.5.2
 			r.beards.push_back(std::move(b));
 		}
 		if (Config::get().debugLog)
 			for (auto& b : r.beards)
 				logs::info("DeepFit: beards - {:08X}'s {} ({} vertices): {}", act->GetFormID(), b.name, b.n, b.state);
+		if (act->IsPlayerRef())
+			g_beardForce = false;   // 0.6.4: the button's hand-over done
 	}
 
 	void beardsFor(Receiver& r, Actor* act, float delta)
@@ -4335,11 +4387,14 @@ namespace
 {
 	std::atomic<bool> g_reloadHeads{ false };
 	std::atomic<bool> g_refreshPlayer{ false };
+	std::atomic<bool> g_beardHandOver{ false };   // 0.6.4
 }
 
 void DeepFit::RequestPlayerRefresh() { g_refreshPlayer = true; }
 
 void DeepFit::RequestHeadReload() { g_reloadHeads = true; }
+
+void DeepFit::RequestBeardHandOver() { g_beardHandOver = true; }
 
 // 0.4.6: the Info page - which head profile the player's head uses
 std::string DeepFit::PlayerHeadText()
@@ -4382,6 +4437,19 @@ std::string DeepFit::PlayerBeardText()   // 0.5.0: the menu's Beards page
 
 void DeepFit::OnFrame(float delta)
 {
+	if (g_beardHandOver.exchange(false)) {   // 0.6.4: the Beards page's button - his beards made again and all handed to MFEE
+		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
+			auto it = g_receivers.find(pc->GetFormID());
+			if (it != g_receivers.end()) {
+				g_beardGiven.clear();
+				g_beardForce = true;
+				it->second.beardHead.geo.reset();   // his face read again and his beards found again (this frame or the next)
+				it->second.beardScan = 0.0f;
+				logs::info("DeepFit: beards - handing your beards to MFEE again (the Beards page)");
+			} else
+				logs::info("DeepFit: beards - no mouth DeepFit fits on you yet, nothing to hand to MFEE");
+		}
+	}
 	if (g_refreshPlayer.exchange(false)) {   // 0.4.7: the menu's "Refresh my head" - everything DeepFit did to his old head given
 		                                       // back, then his head looked at again from scratch (race / head changed)
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {

@@ -802,6 +802,10 @@ namespace DeepFit::Menu
 			Section("Your beard");
 			ImGuiMCP::TextWrapped("%s", DeepFit::PlayerBeardText().c_str());
 			Help("What DeepFit found on your character: each facial hair part, and whether it follows the mouth now, will from the next game start, or cannot (static). Updated every few seconds.");
+			// 0.6.4
+			if (ImGuiMCP::Button(T("Reload my beards in MFEE")))
+				DeepFit::RequestBeardHandOver();
+			Help("Your beards' files are made again and handed to MFEE, and your face takes them - a beard that does not follow the mouth yet should follow straight away, with no game restart. DeepFit already does this by itself when a beard's file is new or changed; this is for when it did not take. The log says whether MFEE took each one.");
 			if (ch)
 				c.save();
 		}
