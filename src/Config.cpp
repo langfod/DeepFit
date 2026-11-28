@@ -118,6 +118,8 @@ void Config::applyKey(const std::string& k, const std::string& v)
 					dst[q] = std::clamp(c[q], 0.0f, 1.0f);
 		}
 		else if (k == "MawSkinSmart") bl(mawSkinSmart);
+		else if (k == "MawStyle") { try { mawStyle = std::clamp(std::stoi(v), 0, 3); } catch (...) {} }
+		else if (k == "MawWet") fl(mawWet);
 		else if (k == "MawHueShift") fl(mawHueShift);
 		else if (k == "TongueHueShift") fl(tongueHueShift);
 		else if (k == "MawRestore") mawRestore = v;
@@ -300,7 +302,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },
 		{ "MawOn", b2(mawOn) }, { "MawTongue", std::to_string(mawTongue) }, { "MawColour", c3(mawColour) }, { "TongueColour", c3(tongueColour) },
-		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "MawRestore", mawRestore },
+		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawStyle", std::to_string(mawStyle) }, { "MawWet", f2(mawWet) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "MawRestore", mawRestore },
 	};
 	if (lookOnly) {
 		std::vector<std::pair<std::string, std::string>> out;
@@ -464,6 +466,8 @@ void Config::resetDefaults()
 	mawOn = keep.mawOn;
 	mawTongue = keep.mawTongue;
 	mawSkinSmart = keep.mawSkinSmart;
+	mawStyle = keep.mawStyle;
+	mawWet = keep.mawWet;
 	mawHueShift = keep.mawHueShift;
 	tongueHueShift = keep.tongueHueShift;
 	mawRestore = keep.mawRestore;

@@ -471,7 +471,9 @@ namespace DeepFit::Menu
 				ImGuiMCP::PopID();
 			}
 			ImGuiMCP::Spacing();
-			if (ImGuiMCP::CollapsingHeader(T("Women's heads (built for DeepFit)"))) {
+			// 0.6.6: the general women's set is not shown (every woman's head DeepFit fits has its own profile below); it is
+			// still used, as it was last set, for a woman's head built for DeepFit that has no profile
+			if (false && ImGuiMCP::CollapsingHeader(T("Women's heads (built for DeepFit)"))) {
 				auto& f = Config::female();
 				if (m.malesOnly)
 					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", T("Women's heads are off - switch on \"Women's heads too\" on the Info page to use these."));
@@ -815,7 +817,7 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false, again = false;
-			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, and only on an Argonian or human man (High Poly Head - the elves too); other mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
+			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, with High Poly Head: Argonian men, and human men and women (the elves too); other mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
 			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
 			if (Check("Use DeepFit's maw", &c.mawOn)) {
@@ -829,6 +831,14 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("The tongue in the maw. All three stay inside the mouth.");
+			const char* styles[] = { T("Natural"), T("Smooth"), T("Scaled"), T("Ridged") };
+			if (ImGuiMCP::Combo(T("Texture"), &c.mawStyle, styles, 4)) {
+				ch = true;
+				again = true;
+			}
+			Help("The look of the inside of the mouth and the tongue: natural (soft folds, ridges on the roof of the mouth, fine veins), smooth, scaled (small scales) or ridged (deep folds). They are coloured by the colours below. Your face is built again when it changes.");
+			ch |= Slider("Wetness", &c.mawWet, 0.0f, 1.0f, "%.2f");
+			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. Shows at once.");
 			Section("Colours");
 			if (DeepFit::AnatomicaFound()) {
 				ch |= Check("Match my skin (Anatomica)", &c.mawSkinSmart);
@@ -935,7 +945,7 @@ namespace DeepFit::Menu
 				c.malesOnly = !women;
 				ch = true;
 			}
-			Help("Also fits women whose head is built for DeepFit (its mouth bones, weights and throat morphs), with their own settings - the \"Women's heads\" drop-down at the bottom of each page, saved to DeepFit_Female.ini. Off: only men's mouths.");
+			Help("Also fits women whose head is built for DeepFit (its mouth bones, weights and throat morphs) - High Poly Head's women with DeepFit's head - with their own settings: their head's drop-down at the bottom of each page. Off: only men's mouths.");
 			ch |= Check("Only in OStim / SexLab scenes", &c.sceneOnly);
 			Help("On: DeepFit only works on actors in an OStim or SexLab scene (and for a few seconds after, while the mouth closes) - nobody else is looked at, which keeps it light. Off: any mouth with a partner close by is fitted (other scene mods, the test page aside).");
 			ch |= Check("Guess unknown skeletons", &c.guessRigs);
@@ -1006,12 +1016,7 @@ namespace DeepFit::Menu
 			ImGuiMCP::Text("%s", T("Men's heads"));
 			if (PresetsFor(c, false))
 				ch = true;
-			ImGuiMCP::Text("%s", T("Women's heads"));
-			{
-				auto& f = Config::female();
-				if (PresetsFor(f, true))
-					f.save();
-			}
+			// (0.6.6: the general women's presets are not shown - see Page)
 
 			Section("Schlong shapes");
 			if (DeepFit::AnatomicaFound()) {

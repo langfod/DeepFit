@@ -57,6 +57,8 @@ struct Config
 	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked
 	float       mawColour[3] = { 0.55f, 0.17f, 0.22f };   // the inside of the mouth
 	float       tongueColour[3] = { 0.80f, 0.38f, 0.48f };
+	int         mawStyle = 0;                          // 0.6.7: its textures: 0 natural, 1 smooth, 2 scaled, 3 ridged
+	float       mawWet = 0.6f;                         // 0.6.7: how wet it looks (its shine), 0-1
 	bool        mawSkinSmart = false;                  // colours from his skin (with Anatomica)
 	float       mawHueShift = -80.0f, tongueHueShift = -160.0f;   // how far round the colour wheel from his skin (degrees)
 	std::string mawRestore;                            // the mouth he had before (plugin|id, ...), given back when it is switched off

@@ -4649,10 +4649,24 @@ namespace
 	std::mutex        g_mawLock;
 	std::string       g_mawText = "Not looked at yet (load a game).";
 	constexpr const char* kMawPlugin = "DeepFit.esp";
-	BGSHeadPart*      g_mawParts[10]{};   // per maw (Argonian, human): the maw, its teeth, the normal / long / forked tongue
-	bool              g_mawSet[2]{};
-	const char* const kMawNames[2] = { "Argonian", "human" };
+	BGSHeadPart*      g_mawParts[15]{};   // per maw (Argonian, human man, human woman): the maw, its teeth, the normal / long / forked tongue
+	bool              g_mawSet[3]{};
+	const char* const kMawNames[3] = { "Argonian", "human", "human (women's)" };
 	const char* const kTongueNames[3] = { "normal", "long", "forked" };
+	BGSTextureSet*    g_mawTex[8]{};   // 0.6.7: per style (natural, smooth, scaled, ridged): the inside of the mouth, the tongue
+	bool              g_mawTexSet = false;
+	const char* const kStyleNames[4] = { "natural", "smooth", "scaled", "ridged" };
+	bool mawTexFound()
+	{
+		if (!g_mawTexSet)
+			if (auto* dh = TESDataHandler::GetSingleton()) {
+				bool all = true;
+				for (int i = 0; i < 8; ++i)
+					all &= (g_mawTex[i] = dh->LookupForm<BGSTextureSet>(0x820 + i, kMawPlugin)) != nullptr;
+				g_mawTexSet = all;
+			}
+		return g_mawTexSet;
+	}
 
 	void mawSay(std::string t)
 	{
@@ -4661,7 +4675,7 @@ namespace
 			logs::info("DeepFit: maw - {}", t);
 		g_mawText = std::move(t);
 	}
-	bool mawFound(int kind)   // 0 Argonian, 1 human
+	bool mawFound(int kind)   // 0 Argonian, 1 human man, 2 human woman
 	{
 		if (!g_mawSet[kind])
 			if (auto* dh = TESDataHandler::GetSingleton()) {
@@ -4687,6 +4701,8 @@ namespace
 			return 0;
 		if (m.size() >= 12 && m.compare(m.size() - 12, 12, "malehead.nif") == 0 && m.find("female") == std::string::npos)
 			return 1;
+		if (m.size() >= 14 && m.compare(m.size() - 14, 14, "femalehead.nif") == 0)   // 0.6.6: High Poly Head's woman (DeepFit's)
+			return 2;
 		return -1;
 	}
 	bool isMawPart(const BGSHeadPart* hp)
@@ -4739,7 +4755,8 @@ namespace
 		bool have = false;
 		for (auto* hp : cur)
 			have |= isMawPart(hp);
-		const bool want = cfg.mawOn && found && male;
+		const bool sexOk = kind == 2 ? !male : male;
+		const bool want = cfg.mawOn && found && sexOk;
 		std::vector<BGSHeadPart*> next;
 		if (want) {
 			std::string restore;
@@ -4760,8 +4777,8 @@ namespace
 			next.push_back(g_mawParts[kind * 5 + 2 + std::clamp(cfg.mawTongue, 0, 2)]);
 			mawSay(std::format("On: DeepFit's {} maw with the {} tongue.", kMawNames[kind], kTongueNames[std::clamp(cfg.mawTongue, 0, 2)]));
 		} else {
-			if (kind < 0 || !male)
-				mawSay("Not on this character: DeepFit's maws are for Argonian and human men (High Poly Head) for now.");
+			if (kind < 0 || !sexOk)
+				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian men and human men and women for now.");
 			else if (!found)
 				mawSay("DeepFit.esp is not in your load order (or is an old one) - switch it on to use DeepFit's maw.");
 			else
@@ -4796,8 +4813,26 @@ namespace
 								back.push_back(hp);
 			next.insert(next.end(), back.begin(), back.end());
 		}
-		if (next == cur)
-			return false;
+		// 0.6.7: its textures as the Mouth colour page says (the head parts' texture sets - the face is built with them)
+		bool texChanged = false;
+		if (want && mawTexFound()) {
+			const int st = std::clamp(cfg.mawStyle, 0, 3);
+			for (int i = 0; i < 5; ++i) {
+				if (i == 1)
+					continue;   // the teeth keep theirs
+				auto* hp = g_mawParts[kind * 5 + i];
+				auto* ts = g_mawTex[st * 2 + (i == 0 ? 0 : 1)];
+				if (hp && ts && hp->textureSet != ts) {
+					hp->textureSet = ts;
+					texChanged = have;   // (not on him yet: the new parts are built with it anyway)
+				}
+			}
+		}
+		if (next == cur) {
+			if (texChanged)
+				logs::info("DeepFit: maw textures \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 3)]);
+			return texChanged;
+		}
 		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
 		std::copy(next.begin(), next.end(), arr);
 		auto* old = base->headParts;
@@ -4842,23 +4877,32 @@ namespace
 	{
 		auto* root = pc ? pc->Get3D(false) : nullptr;
 		auto* base = pc ? pc->GetActorBase() : nullptr;
-		if (!root || !(g_mawSet[0] || g_mawSet[1]))
+		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2]))
 			return;
 		traverse(faceRoot(root), [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
 			if (!g || !o->name.c_str())
 				return;
-			bool tongue = false, mine = false;
-			for (int i = 0; i < 10; ++i)
-				if (i % 5 != 1 && g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
+			bool tongue = false, mine = false, teeth = false;
+			for (int i = 0; i < 15; ++i)
+				if (g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
 					mine = true;
 					tongue = i % 5 >= 2;
+					teeth = i % 5 == 1;
 				}
 			if (!mine)
 				return;
 			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get());
-			if (lsp && lsp->material && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
+			if (!lsp || !lsp->material)
+				return;
+			if (!teeth && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
 				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = mawColour(base, tongue);
+			// 0.6.7: how wet it looks - its shine (the teeth a little less)
+			const float wet = std::clamp(Config::get().mawWet, 0.0f, 1.0f) * (teeth ? 0.6f : 1.0f);
+			auto*       mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
+			mat->specularPower = 8.0f + 120.0f * wet * wet;
+			mat->specularColorScale = 0.1f + 2.4f * wet;
+			mat->specularColor = NiColor(1.0f, 1.0f, 1.0f);
 		});
 	}
 	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
