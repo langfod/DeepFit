@@ -75,7 +75,8 @@ namespace
 		"Bottom Lip Right", "Corner Lip Left", "Corner Lip Right", "Muzzle Upper Left", "Muzzle Upper Right", "Muzzle Lower Left",
 		"Muzzle Lower Right", "Muzzle Jaw Left", "Muzzle Jaw Right", "Cheeck Side L", "Cheeck Side R" };
 	constexpr int kMouthRimN = static_cast<int>(sizeof(kMouthRim) / sizeof(kMouthRim[0]));
-	constexpr int kMouthNodes = 6 + kMouthRimN;
+	constexpr int kMouthNodes = 7 + kMouthRimN;
+	constexpr int kTeethLowerNode = 6 + kMouthRimN;   // 0.6.0: the lower teeth's node (his bottom lip's middle three bones)
 	constexpr int  kTeethLowerSlot = 8 + kMouthRimN;   // 0.5.9: a 25-bone mouth's lower teeth (bone 24)
 	constexpr int  kThroatSlot0 = 9 + kMouthRimN;     // 0.5.9: a 30-bone mouth's throat bones (25-29)
 	constexpr int  kThroatN = 5;
@@ -236,7 +237,7 @@ namespace
 		// 0.5.9: the throat a 30-bone mouth carries on into his neck: its bones' rest centres and radii (head-bone space,
 		// read from the mouth's skin), where they are now (off their rest, and how much wider), and the shaft's points
 		NiPointer<NiNode>      throatNodes[kThroatN];
-		NiPoint3               throatC[kThroatN], throatOff[kThroatN];
+		NiPoint3               throatC[kThroatN], throatOff[kThroatN], throatDir[kThroatN];   // (0.6.0: and which way it faces now)
 		float                  throatR[kThroatN]{}, throatK[kThroatN]{ 1, 1, 1, 1, 1 };
 		bool                   throatSet = false;
 		std::vector<NiPoint3>  shaftWorld;
@@ -273,6 +274,7 @@ namespace
 			NiPointer<BSGeometry>  geo;                 // his face mesh
 			NiTransform            bind;                // its mesh -> head bone
 			std::vector<NiPoint3>  rest;                // its vertices when looked at (mesh space)
+			std::vector<NiPoint3>  base;                // 0.6.0: its .tri's own vertices (no expression on them) - what beards are matched to
 			std::string            tri;
 			std::vector<NiPoint3>  morph[kMorphs];      // DeepFit's morphs on it (at 100), where its .tri files have them
 			struct BW { std::int8_t spec[4]{}; float w[4]{}; int n = 0; };
@@ -2366,6 +2368,11 @@ namespace
 				r.mouthNodes[6 + q]->local = NiTransform();
 				r.mouthNodes[6 + q]->local.translate = avg(&kMouthRim[q], 1);
 			}
+			// 0.6.0: the lower teeth with his bottom lip itself (they were on the front of his jaw, which went further down
+			// than the lip - the lower teeth poked out through the bottom lip)
+			static const char* kBot[] = { "Bottom Lip Center", "Bottom Lip Left", "Bottom Lip Right" };
+			r.mouthNodes[kTeethLowerNode]->local = NiTransform();
+			r.mouthNodes[kTeethLowerNode]->local.translate = avg(kBot, std::size(kBot));
 		}
 		// the tongue: on the shaft's underside (down, or up to it), and - 0.5.5 - licking forward along it now and then
 		r.tongueCur += (r.tongueWant - r.tongueCur) * (1.0f - std::exp(-delta * 10.0f));
@@ -2393,46 +2400,110 @@ namespace
 				headNode->AttachChild(n.get(), true);
 			}
 		if (r.throatSet) {
+			// 0.6.0: measured across the shaft, not across the throat. The throat bends down his neck and the shaft goes on
+			// straight, so a slice across the throat cut the shaft lengthways: it read as many times wider than it is and
+			// off to one side, and the throat swelled up to 3x and out through his jaw and neck. Now: the shaft's own line
+			// (its main direction near his mouth), the slice of it at each throat ring's depth along that line, and the ring
+			// turned square to the shaft, moved onto that slice (a little - at most 3) and widened round it (at most 2.2x),
+			// only where the shaft is near that ring at all
 			const NiTransform& H = r.head->world;
 			const float        hsc = H.scale > 1e-6f ? H.scale : 1.0f;
 			std::vector<NiPoint3> pts;
 			pts.reserve(r.shaftWorld.size());
-			for (auto& p : r.shaftWorld)
-				pts.push_back(H.rotate.Transpose() * (p - H.translate) * (1.0f / hsc));
+			for (auto& p : r.shaftWorld) {
+				const NiPoint3 q = H.rotate.Transpose() * (p - H.translate) * (1.0f / hsc);
+				if (len(q - r.throatC[0]) < 16.0f)
+					pts.push_back(q);
+			}
+			NiPoint3 M, D;
+			bool     line = pts.size() >= 24;
+			if (line) {
+				for (auto& p : pts)
+					M += p;
+				M = M * (1.0f / static_cast<float>(pts.size()));
+				float C[3][3] = {};
+				for (auto& p : pts) {
+					const float v[3] = { p.x - M.x, p.y - M.y, p.z - M.z };
+					for (int i = 0; i < 3; ++i)
+						for (int j = 0; j < 3; ++j)
+							C[i][j] += v[i] * v[j];
+				}
+				NiPoint3 d(0.3f, -1.0f, -0.2f);
+				for (int it = 0; it < 24; ++it) {   // its main direction (power iteration)
+					const NiPoint3 e(C[0][0] * d.x + C[0][1] * d.y + C[0][2] * d.z, C[1][0] * d.x + C[1][1] * d.y + C[1][2] * d.z,
+						C[2][0] * d.x + C[2][1] * d.y + C[2][2] * d.z);
+					if (len(e) < 1e-8f)
+						break;
+					d = norm(e);
+				}
+				D = d;
+				if (dot(D, r.throatC[1] - r.throatC[0]) < 0.0f)   // into him
+					D = D * -1.0f;
+				line = len(D) > 0.5f;
+			}
+			auto turn = [](NiPoint3 from, NiPoint3 to) {   // the rotation taking one direction onto another
+				NiMatrix3      R;
+				const NiPoint3 ax(from.y * to.z - from.z * to.y, from.z * to.x - from.x * to.z, from.x * to.y - from.y * to.x);
+				const float    sn = len(ax), cs = dot(from, to);
+				if (sn < 1e-5f) {
+					R.entry[0][0] = R.entry[1][1] = R.entry[2][2] = 1.0f;
+					R.entry[0][1] = R.entry[0][2] = R.entry[1][0] = R.entry[1][2] = R.entry[2][0] = R.entry[2][1] = 0.0f;
+					return R;
+				}
+				const NiPoint3 u = ax * (1.0f / sn);
+				const float    t = 1.0f - cs;
+				R.entry[0][0] = cs + u.x * u.x * t;       R.entry[0][1] = u.x * u.y * t - u.z * sn; R.entry[0][2] = u.x * u.z * t + u.y * sn;
+				R.entry[1][0] = u.y * u.x * t + u.z * sn; R.entry[1][1] = cs + u.y * u.y * t;       R.entry[1][2] = u.y * u.z * t - u.x * sn;
+				R.entry[2][0] = u.z * u.x * t - u.y * sn; R.entry[2][1] = u.z * u.y * t + u.x * sn; R.entry[2][2] = cs + u.z * u.z * t;
+				return R;
+			};
 			const float k = 1.0f - std::exp(-delta * 10.0f);
 			for (int q = 0; q < kThroatN; ++q) {
 				const NiPoint3 c = r.throatC[q];
+				const float    rq = std::max(r.throatR[q], 0.1f);
 				NiPoint3       t = r.throatC[std::min(q + 1, kThroatN - 1)] - r.throatC[std::max(q - 1, 0)];
 				t = len(t) > 1e-4f ? norm(t) : NiPoint3(0, -1, 0);
-				NiPoint3 m;
-				int      cnt = 0;
-				for (auto& p : pts)
-					if (std::fabs(dot(p - c, t)) < 0.8f && len(p - c) < 12.0f) {
-						m += p;
-						++cnt;
-					}
-				NiPoint3 wantOff;
+				NiPoint3 wantOff, wantDir = t;
 				float    wantK = 1.0f;
-				if (cnt >= 12) {
-					m = m * (1.0f / static_cast<float>(cnt));
-					float rad = 0.0f;
+				if (line) {
+					const float at = dot(c - M, D);
+					NiPoint3    m;
+					int         cnt = 0;
 					for (auto& p : pts)
-						if (std::fabs(dot(p - c, t)) < 0.8f && len(p - c) < 12.0f) {
-							NiPoint3 d = p - m;
-							d = d - t * dot(d, t);
-							rad = std::max(rad, len(d));
+						if (std::fabs(dot(p - M, D) - at) < 0.8f) {
+							m += p;
+							++cnt;
 						}
-					wantOff = (m - c) - t * dot(m - c, t);
-					if (len(wantOff) > 8.0f)
-						wantOff = norm(wantOff) * 8.0f;
-					wantK = std::clamp((rad + 0.2f) / std::max(r.throatR[q], 0.1f), 1.0f, 3.0f);
+					if (cnt >= 10) {
+						m = m * (1.0f / static_cast<float>(cnt));
+						float rad = 0.0f;
+						for (auto& p : pts)
+							if (std::fabs(dot(p - M, D) - at) < 0.8f) {
+								NiPoint3 e = p - m;
+								e = e - D * dot(e, D);
+								rad = std::max(rad, len(e));
+							}
+						NiPoint3 off = m - c;
+						off = off - D * dot(off, D);
+						const float apart = len(off);
+						if (apart < rq * 2.0f + 3.0f) {   // the shaft goes through (or close by) this ring
+							wantOff = apart > 3.0f ? off * (3.0f / apart) : off;
+							wantK = std::clamp((rad + 0.15f) / rq, 1.0f, 2.2f);
+							wantDir = D;
+						}
+					}
 				}
 				r.throatOff[q] += (wantOff - r.throatOff[q]) * k;
 				r.throatK[q] += (wantK - r.throatK[q]) * k;
+				NiPoint3& cd = r.throatDir[q];
+				if (len(cd) < 0.5f)
+					cd = t;
+				cd = norm(cd + (wantDir - cd) * k);
 				auto& n = r.throatNodes[q];
 				n->local = NiTransform();
 				n->local.translate = c + r.throatOff[q];
-				n->local.scale = r.throatR[q] * r.throatK[q];
+				n->local.rotate = turn(t, cd);
+				n->local.scale = rq * r.throatK[q];
 				n->world = H * n->local;
 			}
 		}
@@ -2472,6 +2543,7 @@ namespace
 						r.throatR[q] = rq;
 						r.throatC[q] = s0.translate - sq.translate * rq;
 						r.throatOff[q] = NiPoint3();
+						r.throatDir[q] = NiPoint3();
 						r.throatK[q] = 1.0f;
 					}
 					r.throatSet = true;
@@ -2480,7 +2552,7 @@ namespace
 							r.throatC[0].x, r.throatC[0].y, r.throatC[0].z);
 				}
 				NiNode* want = (ti >= 0 && ti < kThroatN) ? r.throatNodes[ti].get() :
-				               i == 1 ? headNode : static_cast<int>(i) == kTeethLowerSlot ? r.mouthNodes[0].get() : r.mouthNodes[i - 2].get();
+				               i == 1 ? headNode : static_cast<int>(i) == kTeethLowerSlot ? r.mouthNodes[kTeethLowerNode].get() : r.mouthNodes[i - 2].get();
 				if (si->bones[i] == want)
 					continue;
 				r.mouthSlots.push_back({ NiPointer<BSGeometry>(geo), i, NiPointer<NiAVObject>(si->bones[i]) });
@@ -3084,6 +3156,26 @@ namespace
 		return out;
 	}
 
+	// 0.6.0: a .tri file's own vertices (the mesh with no expression / morph on it)
+	std::vector<NiPoint3> triBase(const std::string& rel)
+	{
+		std::vector<NiPoint3> out;
+		std::vector<char>     b = readGameFile(lowerPath(rel));
+		if (b.size() < 64 || std::memcmp(b.data(), "FRTRI003", 8) != 0)
+			return out;
+		std::int32_t nv = 0;
+		std::memcpy(&nv, b.data() + 8, 4);
+		if (nv <= 0 || nv > 200000 || 64 + static_cast<std::size_t>(nv) * 12 > b.size())
+			return out;
+		out.resize(nv);
+		for (std::int32_t i = 0; i < nv; ++i) {
+			float f[3];
+			std::memcpy(f, b.data() + 64 + static_cast<std::size_t>(i) * 12, 12);
+			out[i] = NiPoint3(f[0], f[1], f[2]);
+		}
+		return out;
+	}
+
 	// a .tri file (FRTRI003): its morphs that DeepFit drives
 	std::shared_ptr<TriMorphs> loadTri(const std::string& rel)
 	{
@@ -3236,6 +3328,12 @@ namespace
 						hb.morph[m] = mi->second;
 			}
 		}
+		// 0.6.0: the face as made (its .tri's vertices), not as it is when looked at - the mesh's vertices carry whatever
+		// expression / open mouth he has at that moment (in a scene: his jaw open round the shaft), so the beard was matched
+		// to a different face every time, and to the wrong part of it with his mouth open (beard pulled into his mouth)
+		hb.base = hb.tri.empty() ? std::vector<NiPoint3>{} : triBase(hb.tri);
+		if (hb.base.size() != hb.rest.size())
+			hb.base = hb.rest;
 		// his DeepFit bones' weights on each face vertex (the skin's vertex data; bones numbered over the whole mesh or
 		// within each partition - whichever puts the vertices on their own bones)
 		auto* si = g->GetGeometryRuntimeData().skinInstance.get();
@@ -3559,6 +3657,35 @@ namespace
 			if (old) {
 				std::vector<char> o((std::istreambuf_iterator<char>(old)), std::istreambuf_iterator<char>());
 				same = o == out;
+				// 0.6.0: or near enough - the same morphs, none of its moves more than a few hundredths apart (his face's
+				// axes wobble a hair each time they are worked out; the file was rewritten for nothing, and the beard
+				// waited for "the next game start" forever)
+				const std::size_t m0 = 64 + vBytes + restBytes;
+				if (!same && o.size() == out.size() && o.size() >= m0 && std::memcmp(o.data(), out.data(), m0) == 0) {
+					bool        alike = true;
+					std::size_t at = m0;
+					for (std::int32_t m = 0; m < nm && alike; ++m) {
+						std::int32_t l = 0;
+						std::memcpy(&l, out.data() + at, 4);
+						if (l <= 0 || at + 8 + l + static_cast<std::size_t>(nv) * 6 > out.size() || std::memcmp(o.data() + at, out.data() + at, 4 + l) != 0) {
+							alike = false;
+							break;
+						}
+						at += 4 + l;
+						float ka = 0.0f, kb = 0.0f;
+						std::memcpy(&ka, o.data() + at, 4);
+						std::memcpy(&kb, out.data() + at, 4);
+						at += 4;
+						for (std::int32_t i = 0; i < nv * 3 && alike; ++i) {
+							std::int16_t a = 0, c = 0;
+							std::memcpy(&a, o.data() + at + i * 2, 2);
+							std::memcpy(&c, out.data() + at + i * 2, 2);
+							alike = std::fabs(a * ka - c * kb) < 0.03f;
+						}
+						at += static_cast<std::size_t>(nv) * 6;
+					}
+					same = alike && at == out.size();
+				}
 			}
 		}
 		if (!same) {
@@ -3598,9 +3725,10 @@ namespace
 			add(hp);
 		const auto&       hb = r.beardHead;
 		const NiTransform headInv = hb.bind;   // face mesh -> head bone
-		std::vector<NiPoint3> headPts(hb.rest.size());
-		for (std::size_t j = 0; j < hb.rest.size(); ++j)
-			headPts[j] = headInv * hb.rest[j];
+		const auto&           facePts = hb.base.size() == hb.rest.size() ? hb.base : hb.rest;   // 0.6.0
+		std::vector<NiPoint3> headPts(facePts.size());
+		for (std::size_t j = 0; j < facePts.size(); ++j)
+			headPts[j] = headInv * facePts[j];
 		// 0.5.8: which face points belong to his lower jaw (they move with the jaw-open morph): the main direction the
 		// morph moves things, and the points that move at least a quarter of the most along it
 		std::vector<bool> lowerFace;
@@ -3644,6 +3772,12 @@ namespace
 				b.state = "not on his head bone";
 				r.beards.push_back(std::move(b));
 				continue;
+			}
+			// 0.6.0: the beard as made too (its own expression .tri's vertices), not as it is now
+			if (const char* bt = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); bt && *bt) {
+				auto bp = triBase(bt);
+				if (bp.size() == pts.size())
+					pts = std::move(bp);
 			}
 			// face-mesh moves into the beard's mesh space: beard <- head bone <- face
 			const NiTransform beardInv = bind.Invert();
@@ -4214,7 +4348,7 @@ void DeepFit::OnFrame(float delta)
 					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && h.orig && h.idx >= 2 && h.idx < static_cast<std::uint32_t>(kThroatSlot0 + kThroatN) &&
 						si->bones[h.idx] == (static_cast<int>(h.idx) >= kThroatSlot0 ? r.throatNodes[h.idx - kThroatSlot0].get() :
-						                         r.mouthNodes[static_cast<int>(h.idx) == kTeethLowerSlot ? 0 : h.idx - 2].get())) {
+						                         r.mouthNodes[static_cast<int>(h.idx) == kTeethLowerSlot ? kTeethLowerNode : h.idx - 2].get())) {
 						si->bones[h.idx] = h.orig.get();
 						si->boneWorldTransforms[h.idx] = &h.orig->world;
 					}
