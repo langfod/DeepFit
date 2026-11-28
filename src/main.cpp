@@ -30,6 +30,7 @@ namespace
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 			Config::get().load();
 			DeepFit::Install();
+			DeepFit::AddHumanMouth();
 		}
 	}
 }
@@ -38,7 +39,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	logs::info("DeepFit 0.6.1 loading");
+	logs::info("DeepFit 0.6.2 loading");
 	Config::get().load();
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);

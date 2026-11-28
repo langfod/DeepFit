@@ -39,6 +39,7 @@ namespace DeepFit
 	std::string PlayerBeardText();   // 0.5.0: the player's beards and whether each can move    // 0.4.6: which head profile the player's head uses, and its bones found
 	std::string StatusText(std::string* a_race = nullptr, float* a_ago = nullptr);   // 0.4.0: what DeepFit last found (the menu)
 	void Install();            // frame driver (at input loaded)
+	void AddHumanMouth();      // 0.6.1: DeepFit's human mouth as an extra part of the men's human mouth (at data loaded)
 	void OnFrame(float delta);
 	bool MegaMouthNow();            // 0.3.0: the setting, or what the key / a mod event switched it to
 	bool MouthNow();                // 0.3.0: DeepFit opens the mouth (setting or mod event)

@@ -78,6 +78,7 @@ namespace
 	constexpr int kMouthNodes = 7 + kMouthRimN;
 	constexpr int kTeethLowerNode = 6 + kMouthRimN;   // 0.6.0: the lower teeth's node (his bottom lip's middle three bones)
 	constexpr int  kTeethLowerSlot = 8 + kMouthRimN;   // 0.5.9: a 25-bone mouth's lower teeth (bone 24)
+	constexpr const char* kHumanMouthName = "DeepFitMouthHuman";   // 0.6.1: its head part's editor ID (the mesh is named so)
 	constexpr int  kThroatSlot0 = 9 + kMouthRimN;     // 0.5.9: a 30-bone mouth's throat bones (25-29)
 	constexpr int  kThroatN = 5;
 	constexpr bool rigMouthBones(std::uint32_t nb) { return nb == 6 || nb == 8 || nb == 8 + kMouthRimN || nb == 9 + kMouthRimN || nb == 9 + kMouthRimN + kThroatN; }
@@ -261,6 +262,7 @@ namespace
 		bool                   axesOk = false;
 		NiPoint3 dir(int i) const { return specs[i].dir; }
 		bool                   inScene = false;
+		NiPointer<BSGeometry>  dfMouth;                  // 0.6.1: DeepFit's human mouth on him (shown only in scenes)
 		float                  extraCur = 0.0f, prevVel = 0.0f;   // 0.4.4: an extra push (how much deeper it goes now)
 		float                  lastH = 0.0f, lastW = 0.0f;         // 0.4.5: the shaft at his lips, a moment ago
 		double                 lastThroughAt = -1e9;
@@ -2388,9 +2390,9 @@ namespace
 			r.mouthNodes[3]->local = NiTransform();
 			// 0.5.9: on top of where the middle of his lower jaw went (the tongue lies on the floor of his mouth - the
 			// tongue alone was pushed while the floor went with the jaw, and they went through each other)
-			// 0.6.1: by the floor's share of the jaw (under the tongue the floor is on the jaw's bones about 45% - the tongue
-			// on all of it dropped through the floor of his mouth and out of sight)
-			r.mouthNodes[3]->local.translate = r.mouthNodes[1]->local.translate * 0.45f + (H.rotate.Transpose() * (r.fz * -r.tongueCur + r.fy * r.tongueFwd)) * (1.0f / hs);
+			// (0.6.2: the push alone again - the tongue's own weights already carry it with the jaw; 0.5.9's throat mouth had
+			// put the whole floor of the mouth on the tongue's bone, and adding the jaw dropped tongue and all through his chin)
+			r.mouthNodes[3]->local.translate = (H.rotate.Transpose() * (r.fz * -r.tongueCur + r.fy * r.tongueFwd)) * (1.0f / hs);
 		}
 		for (auto& n : r.mouthNodes)
 			n->world = r.head->world * n->local;
@@ -2511,6 +2513,12 @@ namespace
 				n->world = H * n->local;
 			}
 		}
+		// 0.6.1: DeepFit's human mouth (an extra part of the human mouth, made hidden): shown only in scenes - the human
+		// mouth's own teeth are hidden then (TeethHide), and outside scenes his own mouth is the one seen
+		if (r.dfMouth && !r.dfMouth->parent)
+			r.dfMouth.reset();
+		if (r.dfMouth)
+			r.dfMouth->SetAppCulled(!r.inScene);
 		// hang the rigged mouths' bones on them (again after the face is rebuilt)
 		r.mouthScan -= delta;
 		if (r.mouthScan > 0.0f)
@@ -2523,6 +2531,12 @@ namespace
 			auto* geo = o ? o->AsGeometry() : nullptr;
 			auto* si = geo ? geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 			const std::uint32_t nb = si && si->skinData ? si->skinData->bones : 0;
+			if (geo && geo->name.c_str() && std::strcmp(geo->name.c_str(), kHumanMouthName) == 0 && r.dfMouth.get() != geo) {
+				r.dfMouth = NiPointer<BSGeometry>(geo);
+				geo->SetAppCulled(!r.inScene);
+				if (Config::get().debugLog)
+					logs::info("DeepFit: DeepFit's human mouth found on him ({} bones) - shown in scenes only", nb);
+			}
 			if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || !rigMouthBones(nb))
 				return;
 			auto onHead = [&](NiAVObject* b) {
@@ -3180,6 +3194,28 @@ namespace
 		return out;
 	}
 
+	// 0.6.2: a .tri's own vertices are not always where the mesh's are (KL's MaleHead.tri sits 120 units lower than the
+	// head mesh: the beard was "over" none of his face and did not follow at all) - moved onto the mesh by how far most of
+	// its vertices are from the mesh's (the median: the few an expression has moved do not count)
+	void alignBase(std::vector<NiPoint3>& base, const std::vector<NiPoint3>& live)
+	{
+		if (base.size() != live.size() || base.empty())
+			return;
+		std::vector<float> d[3];
+		for (std::size_t i = 0; i < base.size(); ++i) {
+			d[0].push_back(live[i].x - base[i].x);
+			d[1].push_back(live[i].y - base[i].y);
+			d[2].push_back(live[i].z - base[i].z);
+		}
+		float m[3];
+		for (int k = 0; k < 3; ++k) {
+			std::nth_element(d[k].begin(), d[k].begin() + d[k].size() / 2, d[k].end());
+			m[k] = d[k][d[k].size() / 2];
+		}
+		for (auto& p : base)
+			p += NiPoint3(m[0], m[1], m[2]);
+	}
+
 	// a .tri file (FRTRI003): its morphs that DeepFit drives
 	std::shared_ptr<TriMorphs> loadTri(const std::string& rel)
 	{
@@ -3338,6 +3374,8 @@ namespace
 		hb.base = hb.tri.empty() ? std::vector<NiPoint3>{} : triBase(hb.tri);
 		if (hb.base.size() != hb.rest.size())
 			hb.base = hb.rest;
+		else
+			alignBase(hb.base, hb.rest);   // 0.6.2
 		// his DeepFit bones' weights on each face vertex (the skin's vertex data; bones numbered over the whole mesh or
 		// within each partition - whichever puts the vertices on their own bones)
 		auto* si = g->GetGeometryRuntimeData().skinInstance.get();
@@ -3780,8 +3818,10 @@ namespace
 			// 0.6.0: the beard as made too (its own expression .tri's vertices), not as it is now
 			if (const char* bt = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); bt && *bt) {
 				auto bp = triBase(bt);
-				if (bp.size() == pts.size())
+				if (bp.size() == pts.size()) {
+					alignBase(bp, pts);   // 0.6.2
 					pts = std::move(bp);
+				}
 			}
 			// face-mesh moves into the beard's mesh space: beard <- head bone <- face
 			const NiTransform beardInv = bind.Invert();
@@ -4616,4 +4656,45 @@ std::string DeepFit::StatusText(std::string* a_race, float* a_ago)
 	if (a_race) *a_race = g_status.race;
 	if (a_ago) *a_ago = static_cast<float>(g_clock - g_status.at);
 	return g_status.text;
+}
+
+// 0.6.1: DeepFit's human mouth - a mouth inside his lips (palate, floor, cheeks, a short throat; the human mouth's teeth
+// and tongue on DeepFit's bones) - made here as a head part of its own and added to the men's human mouth as an extra
+// part, so every man whose face is built in the game gets it (no plugin). Its mesh is made hidden; DeepFit shows it
+// while he is in a scene
+void DeepFit::AddHumanMouth()
+{
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
+	auto* mouth = RE::TESForm::LookupByEditorID<RE::BGSHeadPart>("MaleMouthHumanoidDefault");
+	if (!mouth)
+		mouth = RE::TESForm::LookupByID<RE::BGSHeadPart>(0x00051631);
+	if (!mouth) {
+		logs::warn("DeepFit: the human mouth (MaleMouthHumanoidDefault) was not found - DeepFit's human mouth not added");
+		return;
+	}
+	std::error_code ec;
+	if (!std::filesystem::exists("Data\\meshes\\Actors\\Character\\Character Assets\\Mouth\\DeepFitMouthHuman.nif", ec))
+		logs::info("DeepFit: DeepFitMouthHuman.nif is not a loose file (fine if it is packed in a BSA)");
+	auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::BGSHeadPart>();
+	auto* hp = factory ? static_cast<RE::BGSHeadPart*>(factory->Create()) : nullptr;
+	if (!hp) {
+		logs::warn("DeepFit: could not make a head part - DeepFit's human mouth not added");
+		return;
+	}
+	hp->SetFormEditorID(kHumanMouthName);
+	hp->SetModel("Actors\\Character\\Character Assets\\Mouth\\DeepFitMouthHuman.nif");
+	hp->morphs[RE::BGSHeadPart::MorphIndices::kDefaultMorph].SetModel("Actors\\Character\\Character Assets\\Mouth\\DeepFitMouthHuman.tri");
+	hp->type = RE::BGSHeadPart::HeadPartType::kMisc;
+	hp->flags = RE::BGSHeadPart::Flag::kMale;
+	hp->flags.set(RE::BGSHeadPart::Flag::kIsExtraPart);
+	hp->validRaces = mouth->validRaces;
+	hp->textureSet = nullptr;
+	for (auto* x : mouth->extraParts)
+		if (x == hp)
+			return;
+	mouth->extraParts.push_back(hp);
+	logs::info("DeepFit: DeepFit's human mouth added to {} as an extra part (form {:08X})", mouth->GetFormEditorID() ? mouth->GetFormEditorID() : "the human mouth", hp->GetFormID());
 }
