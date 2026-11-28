@@ -2527,6 +2527,29 @@ namespace
 		auto* root = act ? act->Get3D(false) : nullptr;
 		if (!root)
 			return;
+		{   // 0.6.3: why DeepFit's human mouth is not on a man (once each): his face's parts, and his mouth's extra parts
+			static std::unordered_set<FormID> told;
+			auto* base = act->GetActorBase();
+			auto* mhp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kMisc) : nullptr;
+			if (Config::get().debugLog && !r.dfMouth && base && base->GetSex() == SEX::kMale && told.insert(act->GetFormID()).second) {
+				std::string parts, geos;
+				if (base->headParts)
+					for (std::uint8_t i = 0; i < base->numHeadParts; ++i)
+						if (auto* hp = base->headParts[i]) {
+							parts += std::string(hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?") + " (" + std::to_string(hp->extraParts.size()) + " extra), ";
+							for (auto* x : hp->extraParts)
+								if (x)
+									parts += std::string("  + ") + (x->formEditorID.c_str() ? x->formEditorID.c_str() : "?") + ", ";
+						}
+				traverse(root, [&](NiAVObject* o) {
+					if (auto* g = o ? o->AsGeometry() : nullptr; g && g->name.c_str() && g->parent && g->parent->name.c_str() &&
+						std::strstr(g->parent->name.c_str(), "FaceGen"))
+						geos += std::string(g->name.c_str()) + ", ";
+				});
+				logs::info("DeepFit: {:08X}'s head parts: {}| his face's meshes: {}", act->GetFormID(), parts, geos);
+				(void)mhp;
+			}
+		}
 		traverse(root, [&](NiAVObject* o) {
 			auto* geo = o ? o->AsGeometry() : nullptr;
 			auto* si = geo ? geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
