@@ -4649,23 +4649,66 @@ namespace
 	std::mutex        g_mawLock;
 	std::string       g_mawText = "Not looked at yet (load a game).";
 	constexpr const char* kMawPlugin = "DeepFit.esp";
-	BGSHeadPart*      g_mawParts[15]{};   // per maw (Argonian, human man, human woman): the maw, its teeth, the normal / long / forked tongue
-	bool              g_mawSet[3]{};
-	const char* const kMawNames[3] = { "Argonian", "human", "human (women's)" };
-	const char* const kTongueNames[3] = { "normal", "long", "forked" };
-	BGSTextureSet*    g_mawTex[8]{};   // 0.6.7: per style (natural, smooth, scaled, ridged): the inside of the mouth, the tongue
+	BGSHeadPart*      g_mawParts[20]{};   // per maw (Argonian, human man, human woman, Khajiit man - 0.6.8): the maw, its teeth, the normal / long / forked tongue
+	bool              g_mawSet[4]{};
+	const char* const kMawNames[4] = { "Argonian", "human", "human (women's)", "Khajiit" };
+	const char* const kTongueNames[7] = { "normal", "long", "forked", "broad", "pointed", "thick", "serpent" };
+	// 0.6.7: the textures (DeepFit.esp's texture sets) - 0.6.8: 6 for the inside of the mouth, 5 for the tongue (its own choice)
+	BGSTextureSet*    g_mawTex[7]{};      // 0.6.8: + dragon
+	BGSTextureSet*    g_tongueTex[8]{};   // 0.6.8: + ridged, two-tone, dragon
 	bool              g_mawTexSet = false;
-	const char* const kStyleNames[4] = { "natural", "smooth", "scaled", "ridged" };
+	const char* const kStyleNames[7] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon" };
+	BGSHeadPart*      g_tongueAlt[16]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
+	BGSHeadPart*      g_tongueTip[28]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
+	BGSHeadPart*      g_mawTeethAlt[8]{};   // 0.6.8: per maw, its thick and fanged teeth
+	const char* const kTeethNames[3] = { "", " (thick teeth)", " (fangs)" };
+	BGSHeadPart* mawTeeth(int kind, int v)   // 0 as made (the maw's own), 1 thick, 2 fangs
+	{
+		if (v <= 0)
+			return g_mawParts[kind * 5 + 1];
+		auto*& p = g_mawTeethAlt[kind * 2 + v - 1];
+		if (!p)
+			if (auto* dh = TESDataHandler::GetSingleton())
+				p = dh->LookupForm<BGSHeadPart>(0x830 + kind * 2 + v - 1, kMawPlugin);
+		return p ? p : g_mawParts[kind * 5 + 1];
+	}
 	bool mawTexFound()
 	{
 		if (!g_mawTexSet)
 			if (auto* dh = TESDataHandler::GetSingleton()) {
 				bool all = true;
+				for (int i = 0; i < 7; ++i)
+					all &= (g_mawTex[i] = dh->LookupForm<BGSTextureSet>(0x840 + i, kMawPlugin)) != nullptr;
 				for (int i = 0; i < 8; ++i)
-					all &= (g_mawTex[i] = dh->LookupForm<BGSTextureSet>(0x820 + i, kMawPlugin)) != nullptr;
+					all &= (g_tongueTex[i] = dh->LookupForm<BGSTextureSet>(0x850 + i, kMawPlugin)) != nullptr;
 				g_mawTexSet = all;
 			}
 		return g_mawTexSet;
+	}
+	BGSHeadPart* mawTongue(int kind, int t)   // 0 normal, 1 long, 2 forked (the maw's own three), 3 broad, 4 pointed, 5 thick, 6 serpent
+	{
+		if (t < 3)
+			return g_mawParts[kind * 5 + 2 + t];
+		auto*& p = g_tongueAlt[kind * 4 + t - 3];
+		if (!p)
+			if (auto* dh = TESDataHandler::GetSingleton())
+				p = dh->LookupForm<BGSHeadPart>(kind == 3 ? 0x88C + t - 3 : t < 5 ? 0x860 + kind * 2 + t - 3 : 0x866 + kind * 2 + t - 5, kMawPlugin);   // (0.6.8: the Khajiit's four together)
+		return p ? p : g_mawParts[kind * 5 + 2];
+	}
+	BGSHeadPart* mawTip(int kind, int t)   // 0.6.8: the tip colour layer for that tongue (nullptr: an older DeepFit.esp)
+	{
+		auto*& p = g_tongueTip[kind * 7 + t];
+		if (!p)
+			if (auto* dh = TESDataHandler::GetSingleton())
+				p = dh->LookupForm<BGSHeadPart>(0x870 + kind * 7 + t, kMawPlugin);
+		return p;
+	}
+	bool isTip(const BGSHeadPart* hp)
+	{
+		for (auto* p : g_tongueTip)
+			if (hp && p == hp)
+				return true;
+		return false;
 	}
 
 	void mawSay(std::string t)
@@ -4675,7 +4718,7 @@ namespace
 			logs::info("DeepFit: maw - {}", t);
 		g_mawText = std::move(t);
 	}
-	bool mawFound(int kind)   // 0 Argonian, 1 human man, 2 human woman
+	bool mawFound(int kind)   // 0 Argonian, 1 human man, 2 human woman, 3 Khajiit man (0.6.8)
 	{
 		if (!g_mawSet[kind])
 			if (auto* dh = TESDataHandler::GetSingleton()) {
@@ -4703,6 +4746,8 @@ namespace
 			return 1;
 		if (m.size() >= 14 && m.compare(m.size() - 14, 14, "femalehead.nif") == 0)   // 0.6.6: High Poly Head's woman (DeepFit's)
 			return 2;
+		if (m.find("maleheadkhajiit") != std::string::npos && m.find("female") == std::string::npos)   // 0.6.8: its Khajiit man
+			return 3;
 		return -1;
 	}
 	bool isMawPart(const BGSHeadPart* hp)
@@ -4710,7 +4755,13 @@ namespace
 		for (auto* p : g_mawParts)
 			if (hp && p == hp)
 				return true;
-		return false;
+		for (auto* p : g_mawTeethAlt)
+			if (hp && p == hp)
+				return true;
+		for (auto* p : g_tongueAlt)
+			if (hp && p == hp)
+				return true;
+		return isTip(hp);
 	}
 	bool isMouthPart(const BGSHeadPart* hp)   // his own mouth (and its teeth): a "misc" part with mouth or teeth in its mesh
 	{
@@ -4745,6 +4796,16 @@ namespace
 		auto* base = pc ? pc->GetActorBase() : nullptr;
 		if (!base)
 			return false;
+		for (int k = 0; k < 4; ++k)   // 0.6.8: every maw's other teeth and tongues known (so a part on him from a save is recognised)
+			if (mawFound(k))
+			{
+				for (int v = 1; v < 3; ++v)
+					mawTeeth(k, v);
+				for (int t = 0; t < 7; ++t) {
+					mawTongue(k, t);
+					mawTip(k, t);
+				}
+			}
 		const int  kind = mawKind(base);
 		const bool found = kind >= 0 && mawFound(kind);
 		const bool male = base->GetSex() == SEX::kMale;
@@ -4773,12 +4834,16 @@ namespace
 				cfg.save();
 			}
 			next.push_back(g_mawParts[kind * 5]);
-			next.push_back(g_mawParts[kind * 5 + 1]);
-			next.push_back(g_mawParts[kind * 5 + 2 + std::clamp(cfg.mawTongue, 0, 2)]);
-			mawSay(std::format("On: DeepFit's {} maw with the {} tongue.", kMawNames[kind], kTongueNames[std::clamp(cfg.mawTongue, 0, 2)]));
+			next.push_back(mawTeeth(kind, std::clamp(cfg.mawTeeth, 0, 2)));
+			const int tg = std::clamp(cfg.mawTongue, 0, 6);
+			next.push_back(mawTongue(kind, tg));
+			BGSHeadPart* tip = cfg.tipOn ? mawTip(kind, tg) : nullptr;   // 0.6.8: the tip colour
+			if (tip)
+				next.push_back(tip);
+			mawSay(std::format("On: DeepFit's {} maw with the {} tongue{}{}.", kMawNames[kind], kTongueNames[tg], kTeethNames[std::clamp(cfg.mawTeeth, 0, 2)], tip ? ", a coloured tip" : cfg.tipOn ? " (no tip colour: an older DeepFit.esp)" : ""));
 		} else {
 			if (kind < 0 || !sexOk)
-				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian men and human men and women for now.");
+				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian and Khajiit men and human men and women for now.");
 			else if (!found)
 				mawSay("DeepFit.esp is not in your load order (or is an old one) - switch it on to use DeepFit's maw.");
 			else
@@ -4816,21 +4881,21 @@ namespace
 		// 0.6.7: its textures as the Mouth colour page says (the head parts' texture sets - the face is built with them)
 		bool texChanged = false;
 		if (want && mawTexFound()) {
-			const int st = std::clamp(cfg.mawStyle, 0, 3);
-			for (int i = 0; i < 5; ++i) {
-				if (i == 1)
-					continue;   // the teeth keep theirs
-				auto* hp = g_mawParts[kind * 5 + i];
-				auto* ts = g_mawTex[st * 2 + (i == 0 ? 0 : 1)];
+			auto set = [&](BGSHeadPart* hp, BGSTextureSet* ts) {
 				if (hp && ts && hp->textureSet != ts) {
 					hp->textureSet = ts;
 					texChanged = have;   // (not on him yet: the new parts are built with it anyway)
 				}
+			};
+			set(g_mawParts[kind * 5], g_mawTex[std::clamp(cfg.mawStyle, 0, 6)]);
+			for (int t = 0; t < 7; ++t) {   // (the teeth keep theirs; the tip layer wears the tongue's texture)
+				set(mawTongue(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
+				set(mawTip(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
 			}
 		}
 		if (next == cur) {
 			if (texChanged)
-				logs::info("DeepFit: maw textures \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 3)]);
+				logs::info("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 6)]);
 			return texChanged;
 		}
 		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
@@ -4862,29 +4927,62 @@ namespace
 		else rr = c, bb = x;
 		return NiColor(rr + m, gg + m, bb + m);
 	}
-	NiColor mawColour(TESNPC* base, bool tongue)
+	NiColor mawColour(TESNPC* base, int part)   // 0 the inside of the mouth, 1 the tongue, 2 its tip (0.6.8)
 	{
 		const auto& cfg = Config::get();
 		if (cfg.mawSkinSmart && g_anatomica && base) {   // from his skin (Anatomica installed)
 			const auto& sk = base->bodyTintColor;
 			if (sk.red + sk.green + sk.blue > 0)
-				return turnHue(sk.red / 255.0f, sk.green / 255.0f, sk.blue / 255.0f, tongue ? cfg.tongueHueShift : cfg.mawHueShift, tongue ? 0.75f : 0.55f);
+				return turnHue(sk.red / 255.0f, sk.green / 255.0f, sk.blue / 255.0f, part == 2 ? cfg.tipHueShift : part == 1 ? cfg.tongueHueShift : cfg.mawHueShift,
+					part == 2 ? 0.5f : part == 1 ? 0.75f : 0.55f);
 		}
-		const float* c = tongue ? cfg.tongueColour : cfg.mawColour;
+		const float* c = part == 2 ? cfg.tipColour : part == 1 ? cfg.tongueColour : cfg.mawColour;
 		return NiColor(c[0], c[1], c[2]);
 	}
-	void tintMaw(PlayerCharacter* pc)
+	// the maw's colours and shine on this 3D (0.6.8: anyone's - the player's from the settings, an NPC's its own)
+	// 0.6.8: another texture set on this one geometry only (an NPC's own maw textures - the head parts' sets are shared by all)
+	void swapTextures(BSGeometry* g, BSLightingShaderProperty* lsp, BSTextureSet* ts)
 	{
-		auto* root = pc ? pc->Get3D(false) : nullptr;
-		auto* base = pc ? pc->GetActorBase() : nullptr;
-		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2]))
+		auto* mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
+		auto* nm = mat ? static_cast<BSLightingShaderMaterialBase*>(mat->Create()) : nullptr;
+		if (!nm)
+			return;
+		nm->CopyMembers(mat);
+		nm->ClearTextures();
+		nm->OnLoadTextureSet(0, ts);
+		if (nm->textureSet.get() != ts)
+			nm->textureSet = NiPointer<BSTextureSet>(ts);
+		lsp->SetMaterial(nm, true);
+		lsp->SetupGeometry(g);
+		lsp->FinishSetupGeometry(g);
+		nm->~BSLightingShaderMaterialBase();
+		RE::free(nm);
+	}
+	void tintMawOn(NiAVObject* root, const std::function<NiColor(int)>& colour, float tipA, BSTextureSet* mawTs = nullptr, BSTextureSet* tongueTs = nullptr)
+	{
+		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2] || g_mawSet[3]))
 			return;
 		traverse(faceRoot(root), [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
 			if (!g || !o->name.c_str())
 				return;
-			bool tongue = false, mine = false, teeth = false;
-			for (int i = 0; i < 15; ++i)
+			bool tongue = false, mine = false, teeth = false, tip = false;
+			for (auto* t : g_tongueTip)
+				if (t && t->formEditorID.c_str() && std::strcmp(o->name.c_str(), t->formEditorID.c_str()) == 0) {
+					mine = true;
+					tip = true;
+				}
+			for (auto* t : g_mawTeethAlt)
+				if (t && t->formEditorID.c_str() && std::strcmp(o->name.c_str(), t->formEditorID.c_str()) == 0) {
+					mine = true;
+					teeth = true;
+				}
+			for (auto* t : g_tongueAlt)
+				if (t && t->formEditorID.c_str() && std::strcmp(o->name.c_str(), t->formEditorID.c_str()) == 0) {
+					mine = true;
+					tongue = true;
+				}
+			for (int i = 0; i < 20; ++i)
 				if (g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
 					mine = true;
 					tongue = i % 5 >= 2;
@@ -4895,15 +4993,205 @@ namespace
 			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get());
 			if (!lsp || !lsp->material)
 				return;
+			if (BSTextureSet* want = teeth ? nullptr : (tongue || tip) ? tongueTs : mawTs;
+				want && static_cast<BSLightingShaderMaterialBase*>(lsp->material)->textureSet.get() != want) {
+				swapTextures(g, lsp, want);
+				if (!lsp->material)
+					return;
+			}
 			if (!teeth && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
-				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = mawColour(base, tongue);
+				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = colour(tip ? 2 : tongue ? 1 : 0);
 			// 0.6.7: how wet it looks - its shine (the teeth a little less)
-			const float wet = std::clamp(Config::get().mawWet, 0.0f, 1.0f) * (teeth ? 0.6f : 1.0f);
+			const float wet = std::clamp(Config::get().mawWet, 0.0f, 1.0f) * (teeth ? 0.35f : 1.0f);   // (0.6.8: teeth less - they shone blue in cold light)
 			auto*       mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
 			mat->specularPower = 8.0f + 120.0f * wet * wet;
 			mat->specularColorScale = 0.1f + 2.4f * wet;
 			mat->specularColor = NiColor(1.0f, 1.0f, 1.0f);
+			if (tip)   // 0.6.8: how strong the tip colour is (its layer's see-through-ness)
+				mat->materialAlpha = std::clamp(tipA, 0.0f, 1.0f);
 		});
+	}
+	void tintMaw(PlayerCharacter* pc)
+	{
+		auto* base = pc ? pc->GetActorBase() : nullptr;
+		tintMawOn(pc ? pc->Get3D(false) : nullptr, [&](int part) { return mawColour(base, part); }, Config::get().tipStrength);
+	}
+
+	// ------------------------------------------------------------------ 0.6.8: DeepFit's maws on NPCs, each its own
+	// Only NPCs whose face the game builds in game (no pre-made FaceGen face - those ignore head parts). Each face gets its
+	// tongue, teeth, tip and colours from its own plugin and ID, so it is the same every time (nothing kept in the save).
+	// The colours come from its skin, as "Match my skin" does, each turned a little differently.
+	struct NpcMaw
+	{
+		int     tongue = 0, teeth = 0, mawTex = 0, tongueTex = 0;
+		bool    tip = false;
+		float   tipA = 0.8f;
+		NiColor col[3];
+	};
+	std::unordered_map<TESNPC*, std::vector<BGSHeadPart*>> g_npcOrig;      // the head parts it had before
+	std::unordered_map<TESNPC*, bool>                      g_npcFaceGen;   // has a pre-made FaceGen face (looked at once)
+	std::unordered_map<FormID, NiAVObject*>                g_npcBuilt;     // NPCs (refs) whose 3D was built again with it
+	double                                                 g_npcAt = -1e9;
+	bool                                                   g_npcWasOn = false;
+	std::uint64_t mix64(std::uint64_t x)
+	{
+		x += 0x9E3779B97F4A7C15ull;
+		x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+		x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+		return x ^ (x >> 31);
+	}
+	std::uint64_t faceSeed(TESNPC* face)   // its plugin and its ID there (not its load order)
+	{
+		auto*         f = face->GetFile(0);
+		std::uint64_t h = 1469598103934665603ull;
+		for (const char* c = f ? f->GetFilename().data() : ""; c && *c; ++c)
+			h = (h ^ static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(*c)))) * 1099511628211ull;
+		return mix64(h ^ (static_cast<std::uint64_t>(f ? face->GetLocalFormID() : face->GetFormID()) << 1));
+	}
+	bool hasFaceGen(TESNPC* face)
+	{
+		auto it = g_npcFaceGen.find(face);
+		if (it != g_npcFaceGen.end())
+			return it->second;
+		bool  has = true;   // (not sure: leave it alone)
+		auto* f = face->GetFile(0);
+		if (f) {
+			const auto path = std::format("Meshes\\Actors\\Character\\FaceGenData\\FaceGeom\\{}\\{:08X}.nif", f->GetFilename(), face->GetLocalFormID());
+			RE::BSResourceNiBinaryStream stream(path);
+			has = stream.good();
+		}
+		g_npcFaceGen[face] = has;
+		return has;
+	}
+	NpcMaw npcMawFor(TESNPC* face, int kind)
+	{
+		const auto& cfg = Config::get();
+		std::uint64_t s = faceSeed(face);
+		auto rnd = [&]() { s = mix64(s); return static_cast<float>((s >> 11) * (1.0 / 9007199254740992.0)); };
+		auto pick = [&](int mask, int n, int fallback) {   // one of the options ticked for this head
+			int on[8], c = 0;
+			for (int i = 0; i < n; ++i)
+				if (mask & (1 << i))
+					on[c++] = i;
+			const float r = rnd();
+			return c ? on[std::min(static_cast<int>(r * c), c - 1)] : fallback;
+		};
+		NpcMaw m;
+		m.tongue = pick(cfg.npcTongues[kind], 7, std::clamp(cfg.mawTongue, 0, 6));
+		m.mawTex = pick(cfg.npcMawTex[kind], 7, std::clamp(cfg.mawStyle, 0, 6));
+		m.tongueTex = pick(cfg.npcTongueTex[kind], 8, std::clamp(cfg.mawTongueTex, 0, 7));
+		const float t = rnd();
+		m.teeth = t < 0.6f ? 0 : t < 0.85f ? 1 : 2;
+		m.tip = rnd() < 0.35f;
+		m.tipA = 0.55f + 0.45f * rnd();
+		const auto& sk = face->bodyTintColor;
+		const float base[3] = { cfg.mawHueShift, cfg.tongueHueShift, cfg.tipHueShift };
+		const float val[3] = { 0.55f, 0.75f, 0.5f };
+		for (int p = 0; p < 3; ++p) {
+			const float j = (rnd() - 0.5f) * 80.0f, v = val[p] * (0.85f + 0.3f * rnd());
+			if (sk.red + sk.green + sk.blue > 0)
+				m.col[p] = turnHue(sk.red / 255.0f, sk.green / 255.0f, sk.blue / 255.0f, base[p] + j, v);
+			else {
+				const float* c = p == 2 ? cfg.tipColour : p == 1 ? cfg.tongueColour : cfg.mawColour;
+				m.col[p] = turnHue(c[0], c[1], c[2], j * 0.5f, std::max({ c[0], c[1], c[2] }));
+			}
+		}
+		return m;
+	}
+	// its maw on (or its own mouth back); true = its head parts changed
+	bool applyNpcMaw(TESNPC* face, int kind, const NpcMaw* m)
+	{
+		std::vector<BGSHeadPart*> cur;
+		for (std::int8_t i = 0; face->headParts && i < face->numHeadParts; ++i)
+			if (face->headParts[i])
+				cur.push_back(face->headParts[i]);
+		std::vector<BGSHeadPart*> next;
+		if (m) {
+			if (!g_npcOrig.contains(face))
+				g_npcOrig[face] = cur;
+			for (auto* hp : cur)
+				if (!isMouthPart(hp) && !isMawPart(hp))
+					next.push_back(hp);
+			next.push_back(g_mawParts[kind * 5]);
+			next.push_back(mawTeeth(kind, m->teeth));
+			next.push_back(mawTongue(kind, m->tongue));
+			if (m->tip)
+				if (auto* tp = mawTip(kind, m->tongue))
+					next.push_back(tp);
+		} else {
+			auto it = g_npcOrig.find(face);
+			if (it == g_npcOrig.end())
+				return false;
+			next = it->second;
+			g_npcOrig.erase(it);
+		}
+		if (next == cur)
+			return false;
+		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
+		std::copy(next.begin(), next.end(), arr);
+		auto* old = face->headParts;
+		face->headParts = arr;
+		face->numHeadParts = static_cast<std::int8_t>(next.size());
+		if (old)
+			RE::free(old);
+		return true;
+	}
+	// once a second: NPCs near the player
+	std::atomic<bool> g_npcRedo{ false };   // the per-head choices changed - looked at again at once
+	void updateNpcMaws()
+	{
+		if (g_npcRedo.exchange(false))
+			g_npcAt = -1e9;
+		if (g_clock - g_npcAt < 1.0)
+			return;
+		g_npcAt = g_clock;
+		const auto& cfg = Config::get();
+		const bool  on = cfg.npcMaws && cfg.mawOn;
+		auto*       pl = ProcessLists::GetSingleton();
+		if (!pl || (!on && !g_npcWasOn))
+			return;
+		if (auto* ui = UI::GetSingleton(); ui && ui->IsMenuOpen("RaceSex Menu"))
+			return;
+		int resets = 0;
+		for (auto& h : pl->highActorHandles) {
+			auto  a = h.get();
+			auto* actor = a.get();
+			if (!actor || actor->IsPlayerRef() || !actor->Get3D(false))
+				continue;
+			auto* base = actor->GetActorBase();
+			auto* face = base ? base->GetRootFaceNPC() : nullptr;
+			if (!face)
+				continue;
+			const int  kind = mawKind(face);
+			const bool male = face->GetSex() == SEX::kMale;
+			if (kind < 0 || !mawFound(kind) || (kind == 2 ? male : !male))
+				continue;
+			if (on && hasFaceGen(face))
+				continue;
+			const NpcMaw m = npcMawFor(face, kind);
+			bool changed = applyNpcMaw(face, kind, on ? &m : nullptr);
+			auto* root = actor->Get3D(false);
+			auto  it = g_npcBuilt.find(actor->GetFormID());
+			if (changed || (on && it == g_npcBuilt.end())) {   // built again with it (or without), at most a few a second
+				if (resets >= 2)
+					continue;
+				++resets;
+				g_npcBuilt[actor->GetFormID()] = nullptr;
+				actor->DoReset3D(false);
+				if (cfg.debugLog)
+					logs::info("DeepFit: maw {} NPC {:08X} ({} {} tongue{}{}, {} mouth)", on ? "on" : "off", actor->GetFormID(), kMawNames[kind], kTongueNames[m.tongue], kTeethNames[m.teeth], m.tip ? ", coloured tip" : "", kStyleNames[m.mawTex]);
+				continue;
+			}
+			if (on) {
+				g_npcBuilt[actor->GetFormID()] = root;
+				const bool tx = mawTexFound();   // its own textures, on its geometry only
+				tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr);
+			}
+		}
+		if (!on && g_npcOrig.empty()) {
+			g_npcBuilt.clear();
+		}
+		g_npcWasOn = on || !g_npcOrig.empty();
 	}
 	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
 	void updateMaw()
@@ -4932,7 +5220,7 @@ namespace
 	}
 }
 
-void DeepFit::RequestMawUpdate() { g_mawDirty = true; }
+void DeepFit::RequestMawUpdate() { g_mawDirty = true; g_npcRedo = true; }
 
 // 0.6.6: the static beard parts DeepFit made an expression .tri for (StaticBeards.txt) - named in their head parts now, before
 // any face is built, so the game animates them
@@ -5117,6 +5405,7 @@ void DeepFit::OnFrame(float delta)
 		askTng();   // 0.4.0: TNG's sizes (again when the test page asks)
 
 	updateMaw();   // 0.6.5
+	updateNpcMaws();   // 0.6.8
 	// collect loaded actors
 	std::vector<Actor*> actors;
 	if (auto* pc = PlayerCharacter::GetSingleton())

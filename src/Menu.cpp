@@ -817,7 +817,7 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false, again = false;
-			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour). For now it is only on the player, with High Poly Head: Argonian men, and human men and women (the elves too); other mouths and NPCs are not changed. It needs DeepFit.esp in your load order."));
+			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour) - and on NPCs if you want. With High Poly Head: Argonian and Khajiit men, and human men and women (the elves too); other mouths are not changed. It needs DeepFit.esp in your load order."));
 			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
 			if (Check("Use DeepFit's maw", &c.mawOn)) {
@@ -825,20 +825,70 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("On: your mouth (the game's own, or DegenMaw) is swapped for DeepFit's maw - a full mouth inside, its teeth and a tongue you choose - and your face is built again. Off: your own mouth is given back. Switch it off and save before you remove DeepFit.esp.");
-			const char* tongues[] = { T("Normal"), T("Long"), T("Forked") };
-			if (ImGuiMCP::Combo(T("Tongue"), &c.mawTongue, tongues, 3)) {
+			const char* tongues[] = { T("Normal"), T("Long"), T("Forked"), T("Broad"), T("Pointed"), T("Thick"), T("Serpent") };
+			if (ImGuiMCP::Combo(T("Tongue"), &c.mawTongue, tongues, 7)) {
 				ch = true;
 				again = true;
 			}
-			Help("The tongue in the maw. All three stay inside the mouth.");
-			const char* styles[] = { T("Natural"), T("Smooth"), T("Scaled"), T("Ridged") };
-			if (ImGuiMCP::Combo(T("Texture"), &c.mawStyle, styles, 4)) {
+			Help("The tongue in the maw: normal, long, forked, broad (wide and flat), pointed, thick (fuller and rounder) or serpent (long and thin, deeply forked). All of them stay inside the mouth.");
+			const char* styles[] = { T("Natural"), T("Ribbed"), T("Soft"), T("Pebbled"), T("Veined"), T("Reptile"), T("Dragon") };
+			if (ImGuiMCP::Combo(T("Texture"), &c.mawStyle, styles, 7)) {
 				ch = true;
 				again = true;
 			}
-			Help("The look of the inside of the mouth and the tongue: natural (soft folds, ridges on the roof of the mouth, fine veins), smooth, scaled (small scales) or ridged (deep folds). They are coloured by the colours below. Your face is built again when it changes.");
+			Help("The look of the inside of the mouth: natural (soft folds, ridges on the roof of the mouth, fine veins), ribbed (strong paired ridges down the roof and floor), soft (long gentle folds, glossy), pebbled (fine bumps over shallow ridges), veined (pale, with branching veins), reptile (overlapping plates on the roof) or dragon (deep chevron ridges on the roof, wet folds below, a dark throat - the default). Coloured by the colours below. Your face is built again when it changes.");
+			const char* ttex[] = { T("Natural"), T("Velvet"), T("Smooth"), T("Rough"), T("Scaled"), T("Ridged"), T("Two-tone"), T("Dragon") };
+			if (ImGuiMCP::Combo(T("Tongue texture"), &c.mawTongueTex, ttex, 8)) {
+				ch = true;
+				again = true;
+			}
+			Help("The tongue's own look: natural, velvet (dense fine bumps, matte), smooth (glossy, a groove down the middle), rough (bumps and backward barbs, like a cat's), scaled (small overlapping scales), ridged (ridges across it, like DegenMaw's mouth), two-tone (a pale body, a darker tip) or dragon (smooth and very wet, a deep groove - the default). Your face is built again when it changes.");
+			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs") };
+			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 3)) {
+				ch = true;
+				again = true;
+			}
+			Help("The maw's teeth: as made, thick (sturdier teeth), or fangs (long fangs at the front - on a human mouth, the canines). Your face is built again when it changes.");
 			ch |= Slider("Wetness", &c.mawWet, 0.0f, 1.0f, "%.2f");
 			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. Shows at once.");
+			ch |= Check("NPCs get maws too", &c.npcMaws);
+			Help("NPCs with High Poly Head faces the game builds in game (no pre-made FaceGen face) get DeepFit's maw too, each its own: a tongue, teeth, sometimes a coloured tip, and colours picked from its skin. The same NPC always gets the same one. NPCs with pre-made faces keep their own mouths. Which tongues and textures each head may get is ticked below.");
+			if (c.npcMaws) {
+				// 0.6.8: per head, the tongues and textures NPCs may get (some don't want forked tongues on humans)
+				static const char* const heads[4] = { "Argonian men", "Human men", "Human women", "Khajiit men" };
+				static const char* const tg[7] = { "Normal", "Long", "Forked", "Broad", "Pointed", "Thick", "Serpent" };
+				static const char* const mt[7] = { "Natural", "Ribbed", "Soft", "Pebbled", "Veined", "Reptile", "Dragon" };
+				static const char* const tt[8] = { "Natural", "Velvet", "Smooth", "Rough", "Scaled", "Ridged", "Two-tone", "Dragon" };
+				bool npcCh = false;
+				auto ticks = [&](const char* title, int* mask, const char* const* names, int n) {
+					ImGuiMCP::Text("%s", T(title));
+					ImGuiMCP::PushID(title);
+					for (int i = 0; i < n; ++i) {
+						bool b = (*mask >> i) & 1;
+						if (i % 4)
+							ImGuiMCP::SameLine();
+						if (ImGuiMCP::Checkbox(T(names[i]), &b)) {
+							*mask = b ? (*mask | (1 << i)) : (*mask & ~(1 << i));
+							npcCh = true;
+						}
+					}
+					ImGuiMCP::PopID();
+				};
+				for (int k = 0; k < 4; ++k) {
+					ImGuiMCP::PushID(k);
+					if (ImGuiMCP::CollapsingHeader(T(heads[k]))) {
+						ticks("Tongues NPCs may get", &c.npcTongues[k], tg, 7);
+						ticks("Mouth textures NPCs may get", &c.npcMawTex[k], mt, 7);
+						ticks("Tongue textures NPCs may get", &c.npcTongueTex[k], tt, 8);
+					}
+					ImGuiMCP::PopID();
+				}
+				Help("For each head, the tongues and textures NPCs may be given (each NPC gets one of those ticked, always the same one). Nothing ticked: the ones chosen above. Your own maw is not limited by these.");
+				if (npcCh) {
+					ch = true;
+					again = true;
+				}
+			}
 			Section("Colours");
 			if (DeepFit::AnatomicaFound()) {
 				ch |= Check("Match my skin (Anatomica)", &c.mawSkinSmart);
@@ -848,19 +898,34 @@ namespace DeepFit::Menu
 			if (smart) {
 				ch |= Slider("Mouth: hue from my skin", &c.mawHueShift, -180.0f, 180.0f, "%.0f deg");
 				ch |= Slider("Tongue: hue from my skin", &c.tongueHueShift, -180.0f, 180.0f, "%.0f deg");
+				if (c.tipOn)
+					ch |= Slider("Tip: hue from my skin", &c.tipHueShift, -180.0f, 180.0f, "%.0f deg");
 			} else {
 				ch |= ImGuiMCP::ColorEdit3(T("Inside of the mouth"), c.mawColour);
 				ch |= ImGuiMCP::ColorEdit3(T("Tongue colour"), c.tongueColour);
+				if (c.tipOn)
+					ch |= ImGuiMCP::ColorEdit3(T("Tip colour"), c.tipColour);
 				if (ImGuiMCP::Button(T("Default colours"))) {
 					const Config d{};
 					for (int q = 0; q < 3; ++q) {
 						c.mawColour[q] = d.mawColour[q];
 						c.tongueColour[q] = d.tongueColour[q];
+						c.tipColour[q] = d.tipColour[q];
 					}
 					ch = true;
 				}
 			}
 			Help("Colours show at once on your character.");
+			// 0.6.8: a second colour towards the tongue's tip
+			if (Check("Colour the tongue's tip", &c.tipOn)) {
+				ch = true;
+				again = true;
+			}
+			Help("The tongue fades into a second colour towards its tip (a see-through layer over it). Your face is built again when it is switched on or off.");
+			if (c.tipOn) {
+				ch |= Slider("Tip strength", &c.tipStrength, 0.0f, 1.0f, "%.2f");
+				Help("How strongly the tip colour covers the tongue. Shows at once.");
+			}
 			if (ch)
 				c.save();
 			if (again)

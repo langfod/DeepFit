@@ -109,17 +109,30 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "MalesOnly") bl(malesOnly);
 		else if (k == "SceneOnly") bl(sceneOnly);
 		else if (k == "MawOn") bl(mawOn);
-		else if (k == "MawTongue") { try { mawTongue = std::clamp(std::stoi(v), 0, 2); } catch (...) {} }
-		else if (k == "MawColour" || k == "TongueColour") {   // "r, g, b" (0-1)
-			float* dst = k == "MawColour" ? mawColour : tongueColour;
+		else if (k == "MawTongue") { try { mawTongue = std::clamp(std::stoi(v), 0, 6); } catch (...) {} }
+		else if (k == "MawTongueTex") { try { mawTongueTex = std::clamp(std::stoi(v), 0, 7); } catch (...) {} }
+		else if (k == "MawColour" || k == "TongueColour" || k == "TipColour") {   // "r, g, b" (0-1)
+			float* dst = k == "MawColour" ? mawColour : k == "TipColour" ? tipColour : tongueColour;
 			float  c[3];
 			if (std::sscanf(v.c_str(), "%f , %f , %f", &c[0], &c[1], &c[2]) == 3)
 				for (int q = 0; q < 3; ++q)
 					dst[q] = std::clamp(c[q], 0.0f, 1.0f);
 		}
 		else if (k == "MawSkinSmart") bl(mawSkinSmart);
-		else if (k == "MawStyle") { try { mawStyle = std::clamp(std::stoi(v), 0, 3); } catch (...) {} }
+		else if (k == "MawStyle") { try { mawStyle = std::clamp(std::stoi(v), 0, 6); } catch (...) {} }
 		else if (k == "MawWet") fl(mawWet);
+		else if (k == "TipOn") bl(tipOn);
+		else if (k == "NpcMaws") bl(npcMaws);
+		else if (k == "NpcTongues" || k == "NpcMawTex" || k == "NpcTongueTex") {   // 0.6.8: "a, b, c, d" (one per head)
+			int* dst = k == "NpcTongues" ? npcTongues : k == "NpcMawTex" ? npcMawTex : npcTongueTex;
+			int  m[4];
+			if (std::sscanf(v.c_str(), "%i , %i , %i , %i", &m[0], &m[1], &m[2], &m[3]) == 4)
+				for (int q = 0; q < 4; ++q)
+					dst[q] = m[q] & 0xFF;
+		}
+		else if (k == "TipStrength") fl(tipStrength);
+		else if (k == "TipHueShift") fl(tipHueShift);
+		else if (k == "MawTeeth") { try { mawTeeth = std::clamp(std::stoi(v), 0, 2); } catch (...) {} }
 		else if (k == "MawHueShift") fl(mawHueShift);
 		else if (k == "TongueHueShift") fl(tongueHueShift);
 		else if (k == "MawRestore") mawRestore = v;
@@ -269,6 +282,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 	auto f2 = [](float v) { char b[32]; std::snprintf(b, sizeof(b), "%.2f", v); return std::string(b); };
 	auto b2 = [](bool v) { return std::string(v ? "1" : "0"); };
 	auto c3 = [](const float* c) { char b[64]; std::snprintf(b, sizeof(b), "%.3f, %.3f, %.3f", c[0], c[1], c[2]); return std::string(b); };
+	auto m4 = [](const int* m) { return std::format("{}, {}, {}, {}", m[0], m[1], m[2], m[3]); };
 	kv = {
 		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) },
 		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) },
@@ -302,7 +316,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },
 		{ "MawOn", b2(mawOn) }, { "MawTongue", std::to_string(mawTongue) }, { "MawColour", c3(mawColour) }, { "TongueColour", c3(tongueColour) },
-		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawStyle", std::to_string(mawStyle) }, { "MawWet", f2(mawWet) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "MawRestore", mawRestore },
+		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawStyle", std::to_string(mawStyle) }, { "MawWet", f2(mawWet) }, { "MawTeeth", std::to_string(mawTeeth) }, { "MawTongueTex", std::to_string(mawTongueTex) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "NpcMaws", b2(npcMaws) }, { "NpcTongues", m4(npcTongues) }, { "NpcMawTex", m4(npcMawTex) }, { "NpcTongueTex", m4(npcTongueTex) }, { "TipOn", b2(tipOn) }, { "TipColour", c3(tipColour) }, { "TipStrength", f2(tipStrength) }, { "TipHueShift", f2(tipHueShift) }, { "MawRestore", mawRestore },
 	};
 	if (lookOnly) {
 		std::vector<std::pair<std::string, std::string>> out;
@@ -468,12 +482,24 @@ void Config::resetDefaults()
 	mawSkinSmart = keep.mawSkinSmart;
 	mawStyle = keep.mawStyle;
 	mawWet = keep.mawWet;
+	mawTeeth = keep.mawTeeth;
+	mawTongueTex = keep.mawTongueTex;
 	mawHueShift = keep.mawHueShift;
 	tongueHueShift = keep.tongueHueShift;
+	tipOn = keep.tipOn;
+	npcMaws = keep.npcMaws;
+	for (int q = 0; q < 4; ++q) {
+		npcTongues[q] = keep.npcTongues[q];
+		npcMawTex[q] = keep.npcMawTex[q];
+		npcTongueTex[q] = keep.npcTongueTex[q];
+	}
+	tipStrength = keep.tipStrength;
+	tipHueShift = keep.tipHueShift;
 	mawRestore = keep.mawRestore;
 	for (int q = 0; q < 3; ++q) {
 		mawColour[q] = keep.mawColour[q];
 		tongueColour[q] = keep.tongueColour[q];
+		tipColour[q] = keep.tipColour[q];
 	}
 	raceStrength = races;
 	megaKey = key;

@@ -54,10 +54,22 @@ struct Config
 	float shapeKnob = 0.7f;        // 0.4.0: a segmented schlong's knobs (units)
 	// 0.6.5: DeepFit's own Argonian maw (DeepFit.esp) on the player, its tongue and colours
 	bool        mawOn = true;
-	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked
-	float       mawColour[3] = { 0.55f, 0.17f, 0.22f };   // the inside of the mouth
-	float       tongueColour[3] = { 0.80f, 0.38f, 0.48f };
-	int         mawStyle = 0;                          // 0.6.7: its textures: 0 natural, 1 smooth, 2 scaled, 3 ridged
+	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked, 3 broad, 4 pointed (0.6.8), 5 thick, 6 serpent (0.6.8)
+	int         mawTongueTex = 7;                      // 0.6.8: the tongue's own texture: 0 natural, 1 velvet, 2 smooth, 3 rough, 4 scaled, 5 ridged, 6 two-tone, 7 dragon (0.6.8, the default)
+	float       mawColour[3] = { 0.77f, 0.34f, 0.35f };   // the inside of the mouth (0.6.8: the dragon's, the default)
+	float       tongueColour[3] = { 0.84f, 0.50f, 0.55f };
+	bool        npcMaws = true;                        // 0.6.8: DeepFit's maws on NPCs whose faces are built in game, each its own
+	// 0.6.8: per head (0 Argonian men, 1 human men, 2 human women, 3 Khajiit men), which tongues / mouth textures / tongue textures
+	// NPCs may get (bit n = option n on the Mouth colour page). Humans: no forked or serpent tongue, no reptile mouth, no scaled tongue.
+	int         npcTongues[4] = { 0x7F, 0x3B, 0x3B, 0x7F };
+	int         npcMawTex[4] = { 0x7F, 0x5F, 0x5F, 0x7F };
+	int         npcTongueTex[4] = { 0xFF, 0xEF, 0xEF, 0xFF };
+	bool        tipOn = false;                         // 0.6.8: a second colour towards the tongue's tip
+	float       tipColour[3] = { 0.35f, 0.10f, 0.20f };
+	float       tipStrength = 0.8f;                    //   ... how strong (0-1)
+	float       tipHueShift = 160.0f;                  //   ... from his skin, with "Match my skin"
+	int         mawStyle = 6;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8, the default)
+	int         mawTeeth = 0;                          // 0.6.8: 0 as made, 1 thick, 2 fangs
 	float       mawWet = 0.6f;                         // 0.6.7: how wet it looks (its shine), 0-1
 	bool        mawSkinSmart = false;                  // colours from his skin (with Anatomica)
 	float       mawHueShift = -80.0f, tongueHueShift = -160.0f;   // how far round the colour wheel from his skin (degrees)
