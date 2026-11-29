@@ -883,6 +883,8 @@ namespace DeepFit::Menu
 					}
 					ImGuiMCP::PopID();
 				}
+				ch |= Check("NPCs' colours from the presets", &c.npcPresets);
+				Help("On: each NPC gets one of the colour presets (a little varied) instead of colours picked from its skin.");
 				Help("For each head, the tongues and textures NPCs may be given (each NPC gets one of those ticked, always the same one). Nothing ticked: the ones chosen above. Your own maw is not limited by these.");
 				if (npcCh) {
 					ch = true;
@@ -905,6 +907,22 @@ namespace DeepFit::Menu
 				ch |= ImGuiMCP::ColorEdit3(T("Tongue colour"), c.tongueColour);
 				if (c.tipOn)
 					ch |= ImGuiMCP::ColorEdit3(T("Tip colour"), c.tipColour);
+				// 0.6.8b: fleshy presets (the mouth and the tongue together)
+				static int preset = -1;
+				const char* pv = preset >= 0 ? T(kMawPresets[preset].name) : T("Pick one...");
+				if (ImGuiMCP::BeginCombo(T("Colour presets"), pv)) {
+					for (int i = 0; i < kMawPresetCount; ++i)
+						if (ImGuiMCP::Selectable(T(kMawPresets[i].name), preset == i)) {
+							preset = i;
+							for (int q = 0; q < 3; ++q) {
+								c.mawColour[q] = kMawPresets[i].maw[q];
+								c.tongueColour[q] = kMawPresets[i].tongue[q];
+							}
+							ch = true;
+						}
+					ImGuiMCP::EndCombo();
+				}
+				Help("Ready-made fleshy colours for the inside of the mouth and the tongue (Dragon is the default; Dusky mauve is DegenMaw's). Change either colour above afterwards if you like.");
 				if (ImGuiMCP::Button(T("Default colours"))) {
 					const Config d{};
 					for (int q = 0; q < 3; ++q) {

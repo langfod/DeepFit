@@ -4718,6 +4718,24 @@ namespace
 			logs::info("DeepFit: maw - {}", t);
 		g_mawText = std::move(t);
 	}
+	// 0.6.8b: the game leaves a head part off a face unless its list of races has the face's race (DeepFit.esp's DF_MawRaces -
+	// the human and Khajiit maws had none and were never drawn). Races not in it (custom races) are added here, for this session.
+	BGSListForm* g_mawRaces = nullptr;
+	void allowMawRace(TESRace* race)
+	{
+		if (!race)
+			return;
+		if (!g_mawRaces)
+			if (auto* dh = TESDataHandler::GetSingleton())
+				g_mawRaces = dh->LookupForm<BGSListForm>(0x8A0, kMawPlugin);
+		if (!g_mawRaces)
+			return;
+		for (auto* f : g_mawRaces->forms)
+			if (f == race)
+				return;
+		g_mawRaces->forms.push_back(race);
+		logs::info("DeepFit: maw - race {} ({:08X}) added to DeepFit's maw races", race->GetFormEditorID() ? race->GetFormEditorID() : "?", race->GetFormID());
+	}
 	bool mawFound(int kind)   // 0 Argonian, 1 human man, 2 human woman, 3 Khajiit man (0.6.8)
 	{
 		if (!g_mawSet[kind])
@@ -4833,6 +4851,8 @@ namespace
 				cfg.mawRestore = restore;
 				cfg.save();
 			}
+			allowMawRace(pc->GetRace());
+			allowMawRace(base->GetRace());
 			next.push_back(g_mawParts[kind * 5]);
 			next.push_back(mawTeeth(kind, std::clamp(cfg.mawTeeth, 0, 2)));
 			const int tg = std::clamp(cfg.mawTongue, 0, 6);
@@ -5004,8 +5024,8 @@ namespace
 			// 0.6.7: how wet it looks - its shine (the teeth a little less)
 			const float wet = std::clamp(Config::get().mawWet, 0.0f, 1.0f) * (teeth ? 0.35f : 1.0f);   // (0.6.8: teeth less - they shone blue in cold light)
 			auto*       mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
-			mat->specularPower = 8.0f + 120.0f * wet * wet;
-			mat->specularColorScale = 0.1f + 2.4f * wet;
+			mat->specularPower = 20.0f + 100.0f * wet * wet;   // 0.6.8b: a tighter, softer shine (wetness 1 glowed white)
+			mat->specularColorScale = 0.05f + 0.9f * wet;
 			mat->specularColor = NiColor(1.0f, 1.0f, 1.0f);
 			if (tip)   // 0.6.8: how strong the tip colour is (its layer's see-through-ness)
 				mat->materialAlpha = std::clamp(tipA, 0.0f, 1.0f);
@@ -5087,9 +5107,13 @@ namespace
 		const auto& sk = face->bodyTintColor;
 		const float base[3] = { cfg.mawHueShift, cfg.tongueHueShift, cfg.tipHueShift };
 		const float val[3] = { 0.55f, 0.75f, 0.5f };
+		const int pr = std::min(static_cast<int>(rnd() * kMawPresetCount), kMawPresetCount - 1);   // 0.6.8b: or a preset
 		for (int p = 0; p < 3; ++p) {
 			const float j = (rnd() - 0.5f) * 80.0f, v = val[p] * (0.85f + 0.3f * rnd());
-			if (sk.red + sk.green + sk.blue > 0)
+			if (cfg.npcPresets && p < 2) {
+				const float* c = p == 1 ? kMawPresets[pr].tongue : kMawPresets[pr].maw;
+				m.col[p] = turnHue(c[0], c[1], c[2], j * 0.15f, std::max({ c[0], c[1], c[2] }) * (0.9f + 0.2f * rnd()));
+			} else if (sk.red + sk.green + sk.blue > 0)
 				m.col[p] = turnHue(sk.red / 255.0f, sk.green / 255.0f, sk.blue / 255.0f, base[p] + j, v);
 			else {
 				const float* c = p == 2 ? cfg.tipColour : p == 1 ? cfg.tongueColour : cfg.mawColour;
@@ -5112,6 +5136,7 @@ namespace
 			for (auto* hp : cur)
 				if (!isMouthPart(hp) && !isMawPart(hp))
 					next.push_back(hp);
+			allowMawRace(face->GetRace());
 			next.push_back(g_mawParts[kind * 5]);
 			next.push_back(mawTeeth(kind, m->teeth));
 			next.push_back(mawTongue(kind, m->tongue));
@@ -5169,6 +5194,8 @@ namespace
 			if (on && hasFaceGen(face))
 				continue;
 			const NpcMaw m = npcMawFor(face, kind);
+			if (on)
+				allowMawRace(actor->GetRace());
 			bool changed = applyNpcMaw(face, kind, on ? &m : nullptr);
 			auto* root = actor->Get3D(false);
 			auto  it = g_npcBuilt.find(actor->GetFormID());
@@ -5193,6 +5220,43 @@ namespace
 		}
 		g_npcWasOn = on || !g_npcOrig.empty();
 	}
+	// 0.6.8b (DebugLog): every part of his face as the game built it - where it is, whether it is drawn, its first bones and textures.
+	// (a woman's maw was not drawn at all: this says whether it is missing, hidden, or somewhere else)
+	double g_mawLogAt = -1;
+	void logMawFace(PlayerCharacter* pc)
+	{
+		auto* root = pc ? pc->Get3D(false) : nullptr;
+		auto* face = faceRoot(root);
+		if (!face)
+			return;
+		NiPoint3 head;
+		if (auto* h = root->GetObjectByName("NPC Head [Head]"))
+			head = h->world.translate;
+		logs::info("DeepFit: maw check - his face node \"{}\", head bone at {:.1f} {:.1f} {:.1f}", face->name.c_str() ? face->name.c_str() : "?", head.x, head.y, head.z);
+		int n = 0;
+		traverse(face, [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || n >= 40)
+				return;
+			++n;
+			const auto& b = g->worldBound;
+			auto*       si = g->GetGeometryRuntimeData().skinInstance.get();
+			std::string bones;
+			if (si && si->skinData && si->bones)
+				for (std::uint32_t i = 0; i < si->skinData->bones && i < 3; ++i) {
+					auto* bn = si->bones[i];
+					bones += std::format("{}{} ({:.1f} {:.1f} {:.1f})", i ? ", " : "", bn && bn->name.c_str() ? bn->name.c_str() : "(none)", bn ? bn->world.translate.x : 0.f, bn ? bn->world.translate.y : 0.f, bn ? bn->world.translate.z : 0.f);
+				}
+			std::string tex = "?";
+			if (auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get()); lsp && lsp->material)
+				if (auto* ts = static_cast<BSLightingShaderMaterialBase*>(lsp->material)->textureSet.get())
+					if (const char* d = ts->GetTexturePath(BSTextureSet::Texture::kDiffuse))
+						tex = d;
+			logs::info("DeepFit: maw check -   \"{}\" parent \"{}\"{} - bound {:.1f} {:.1f} {:.1f} r {:.1f} - bones {} - {}", g->name.c_str() ? g->name.c_str() : "?",
+				g->parent && g->parent->name.c_str() ? g->parent->name.c_str() : "?", g->GetFlags().any(NiAVObject::Flag::kHidden) ? " HIDDEN" : "",
+				b.center.x, b.center.y, b.center.z, b.radius, bones, tex);
+		});
+	}
 	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
 	void updateMaw()
 	{
@@ -5212,10 +5276,16 @@ namespace
 				return;
 			}
 			g_mawTintAt = -1e9;
+			g_mawLogAt = g_clock + 2.0;   // 0.6.8b: what his face was built with, once it has settled
 		}
 		if (g_clock - g_mawTintAt > 0.5) {
 			g_mawTintAt = g_clock;
 			tintMaw(pc);
+		}
+		if (g_mawLogAt > 0 && g_clock > g_mawLogAt) {
+			g_mawLogAt = -1;
+			if (Config::get().debugLog)
+				logMawFace(pc);
 		}
 	}
 }

@@ -1,5 +1,27 @@
 #pragma once
 
+// 0.6.8b: fleshy colour presets for the maw (the inside of the mouth, the tongue) - the Mouth colour page's list, and NPCs' choices
+struct MawPreset
+{
+	const char* name;
+	float       maw[3], tongue[3];
+};
+inline constexpr MawPreset kMawPresets[] = {
+	{ "Dragon", { 0.77f, 0.34f, 0.35f }, { 0.84f, 0.50f, 0.55f } },
+	{ "Natural pink", { 0.80f, 0.46f, 0.49f }, { 0.86f, 0.54f, 0.58f } },
+	{ "Pale", { 0.86f, 0.66f, 0.66f }, { 0.88f, 0.62f, 0.66f } },
+	{ "Rose", { 0.72f, 0.30f, 0.40f }, { 0.82f, 0.42f, 0.52f } },
+	{ "Deep red", { 0.55f, 0.12f, 0.15f }, { 0.70f, 0.25f, 0.30f } },
+	{ "Maroon", { 0.38f, 0.10f, 0.14f }, { 0.55f, 0.20f, 0.26f } },
+	{ "Dusky mauve (DegenMaw)", { 0.37f, 0.27f, 0.29f }, { 0.30f, 0.24f, 0.56f } },
+	{ "Plum", { 0.40f, 0.18f, 0.32f }, { 0.56f, 0.28f, 0.50f } },
+	{ "Violet", { 0.36f, 0.20f, 0.45f }, { 0.45f, 0.30f, 0.70f } },
+	{ "Blue tongue", { 0.62f, 0.28f, 0.32f }, { 0.24f, 0.36f, 0.72f } },
+	{ "Dark", { 0.20f, 0.12f, 0.14f }, { 0.40f, 0.22f, 0.28f } },
+	{ "Black", { 0.10f, 0.07f, 0.08f }, { 0.28f, 0.18f, 0.24f } },
+};
+inline constexpr int kMawPresetCount = static_cast<int>(sizeof(kMawPresets) / sizeof(kMawPresets[0]));
+
 struct Config
 {
 	// general
@@ -59,6 +81,7 @@ struct Config
 	float       mawColour[3] = { 0.77f, 0.34f, 0.35f };   // the inside of the mouth (0.6.8: the dragon's, the default)
 	float       tongueColour[3] = { 0.84f, 0.50f, 0.55f };
 	bool        npcMaws = true;                        // 0.6.8: DeepFit's maws on NPCs whose faces are built in game, each its own
+	bool        npcPresets = false;                    // 0.6.8b: NPCs' colours from the presets (each its own) instead of their skin
 	// 0.6.8: per head (0 Argonian men, 1 human men, 2 human women, 3 Khajiit men), which tongues / mouth textures / tongue textures
 	// NPCs may get (bit n = option n on the Mouth colour page). Humans: no forked or serpent tongue, no reptile mouth, no scaled tongue.
 	int         npcTongues[4] = { 0x7F, 0x3B, 0x3B, 0x7F };
