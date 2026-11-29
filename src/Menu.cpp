@@ -843,17 +843,26 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("The tongue's own look: natural, velvet (dense fine bumps, matte), smooth (glossy, a groove down the middle), rough (bumps and backward barbs, like a cat's), scaled (small overlapping scales), ridged (ridges across it, like DegenMaw's mouth), two-tone (a pale body, a darker tip) or dragon (rows of hard backward chevron scutes, a ridge down the middle, a bare dark tip - the default). Your face is built again when it changes.");
-			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs") };
-			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 3)) {
+			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed") };
+			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 10)) {
 				ch = true;
 				again = true;
 			}
-			Help("The maw's teeth: as made, thick (sturdier teeth), or fangs (long fangs: a human's canines, a Khajiit's sabre canines, an Argonian's two long fangs a side). Your face is built again when it changes.");
+			Help("The maw's teeth: as made, thick (sturdier teeth), fangs (long fangs: a human's canines, a Khajiit's sabre canines, an Argonian's two long fangs a side), extra fangs (a second, smaller pair beside them - an Argonian gets one every third tooth), brutal fangs (huge, thick fangs with the rest sharpened to jagged points), shark (rows of serrated triangles, a second row behind), serpent (two long front fangs, the rest tiny), tusks (lower tusks curving up in front of the upper lip), werewolf (big canines, heavy shearing back teeth) or filed (every tooth filed to a point). Your face is built again when it changes.");
+			// 0.6.9f: the teeth's look
+			{
+				const char* looks[] = { T("Clean"), T("Slightly dirty"), T("Worn"), T("Gold caps"), T("Gappy"), T("Ivory"), T("Bone"), T("Pearl"), T("Nicotine"), T("Rotten"), T("Bloodstained"), T("Obsidian"), T("Silver caps"), T("Jewelled"), T("Tribal"), T("Glowing tips"), T("Venom") };
+				if (ImGuiMCP::Combo(T("Teeth look"), &c.teethLook, looks, 17)) {
+					ch = true;
+					again = true;
+				}
+				Help("How the teeth look: clean (the default), slightly dirty (yellowed, stained at the gum line and between the teeth), worn (yellowed, chipped edges, fine cracks), gold caps (on the canines and a couple more), gappy (a few teeth missing), ivory (warm cream), bone (pale grey, matt), pearl (bright white, a blue sheen at the edge), nicotine (yellow-brown, darker between the teeth), rotten (grey-brown, decay spots), bloodstained (red at the gum line and between the teeth), obsidian (glossy black), silver caps (on the canines), jewelled (a small gem in the canines), tribal (dark etched lines on the front teeth), glowing tips (pale tips) or venom (green-yellow towards the tips). The gum is coloured as the inside of the mouth. Which looks NPCs may get is ticked per head below.");
+			}
 			// 0.6.9: vampires' teeth over everything else
 			{
-				const char* vt[] = { T("As everyone else"), T("As made"), T("Thick"), T("Fangs") };
+				const char* vt[] = { T("As everyone else"), T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed") };
 				int sel = c.vampTeeth + 1;
-				if (ImGuiMCP::Combo(T("Vampires' teeth"), &sel, vt, 4)) {
+				if (ImGuiMCP::Combo(T("Vampires' teeth"), &sel, vt, 11)) {
 					c.vampTeeth = sel - 1;
 					ch = true;
 					again = true;
@@ -870,6 +879,7 @@ namespace DeepFit::Menu
 				static const char* const tg[7] = { "Normal", "Long", "Forked", "Broad", "Pointed", "Thick", "Serpent" };
 				static const char* const mt[8] = { "Natural", "Ribbed", "Soft", "Pebbled", "Veined", "Reptile", "Dragon", "Human" };
 				static const char* const tt[8] = { "Natural", "Velvet", "Smooth", "Rough", "Scaled", "Ridged", "Two-tone", "Dragon" };
+				static const char* const tl[17] = { "Clean", "Slightly dirty", "Worn", "Gold caps", "Gappy", "Ivory", "Bone", "Pearl", "Nicotine", "Rotten", "Bloodstained", "Obsidian", "Silver caps", "Jewelled", "Tribal", "Glowing tips", "Venom" };
 				bool npcCh = false;
 				auto ticks = [&](const char* title, int* mask, const char* const* names, int n) {
 					ImGuiMCP::Text("%s", T(title));
@@ -891,6 +901,7 @@ namespace DeepFit::Menu
 						ticks("Tongues NPCs may get", &c.npcTongues[k], tg, 7);
 						ticks("Mouth textures NPCs may get", &c.npcMawTex[k], mt, 8);
 						ticks("Tongue textures NPCs may get", &c.npcTongueTex[k], tt, 8);
+						ticks("Teeth looks NPCs may get", &c.npcTeethLooks[k], tl, 17);   // 0.6.9g
 					}
 					ImGuiMCP::PopID();
 				}
