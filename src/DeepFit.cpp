@@ -229,6 +229,7 @@ namespace
 		struct TeethHook { NiPointer<BSGeometry> geo; std::uint32_t idx; NiPointer<NiAVObject> orig; };
 		std::vector<TeethHook> teethHooks;
 		std::vector<NiPointer<NiAVObject>> teethHidden;   // 0.4.6: his teeth / mouth parts hidden for the scene
+		std::vector<NiPointer<NiAVObject>> mawTeethCulled;   // 0.6.9h: DeepFit's maw teeth, hidden whole for the scene
 		std::vector<NiPointer<NiAVObject>> teethBones;    // 0.4.7: "DF Teeth Only" bones in his mouth parts (the teeth alone - the tongue stays)
 		float                  hideScan = 0.0f;
 		NiPointer<NiNode>      teethNode;
@@ -2735,6 +2736,10 @@ namespace
 		const auto& cfg = cfgOf(r);
 		const bool  hide = cfg.teethHide && r.inScene;
 		if (!hide) {
+			for (auto& o : r.mawTeethCulled)   // 0.6.9h
+				if (o)
+					o->SetAppCulled(false);
+			r.mawTeethCulled.clear();
 			for (auto& o : r.teethHidden)
 				if (o)
 					o->SetAppCulled(false);
@@ -2775,6 +2780,17 @@ namespace
 		auto* root = act ? act->Get3D(false) : nullptr;
 		if (!root)
 			return;
+		// 0.6.9h: DeepFit's maw teeth hidden whole (their lower teeth ride his jaw bones, not the teeth bone; the gums are in
+		// the maw itself and stay)
+		traverse(root, [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			const char* nm = g ? g->name.c_str() : nullptr;
+			if (!nm || std::strncmp(nm, "DF_", 3) != 0 || !std::strstr(nm, "MawTeeth"))
+				return;
+			if (std::find_if(r.mawTeethCulled.begin(), r.mawTeethCulled.end(), [&](auto& x) { return x.get() == o; }) == r.mawTeethCulled.end())
+				r.mawTeethCulled.emplace_back(o);
+			o->SetAppCulled(true);
+		});
 		// 0.4.7: a mouth whose teeth hang on their own bone (DeepFit's Argonian mouth): only that bone is shrunk - his
 		// tongue and gums stay
 		r.teethBones.clear();
@@ -4903,8 +4919,7 @@ namespace
 			next.push_back(g_mawParts[kind * 5]);
 			const int teethV = teethFor(pc->GetRace(), cfg.mawTeeth);   // 0.6.9: a vampire's own choice
 			next.push_back(mawTeeth(kind, teethV));
-			if (auto* gm = mawGum(kind))   // 0.6.9f: its gum
-				next.push_back(gm);
+			// (0.6.9h: the gum is part of the maw's own mesh now - as a part of its own the game left it off his face)
 			const int tg = std::clamp(cfg.mawTongue, 0, 6);
 			next.push_back(mawTongue(kind, tg));
 			BGSHeadPart* tip = cfg.tipOn ? mawTip(kind, tg) : nullptr;   // 0.6.8: the tip colour
@@ -5200,8 +5215,7 @@ namespace
 			allowMawRace(face->GetRace());
 			next.push_back(g_mawParts[kind * 5]);
 			next.push_back(mawTeeth(kind, m->teeth));
-			if (auto* gm = mawGum(kind))
-				next.push_back(gm);
+			// (0.6.9h: the gum is in the maw's own mesh)
 			next.push_back(mawTongue(kind, m->tongue));
 			if (m->tip)
 				if (auto* tp = mawTip(kind, m->tongue))
