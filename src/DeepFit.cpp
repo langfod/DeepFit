@@ -5302,6 +5302,47 @@ namespace
 			return false;
 		return g_clock - g_loadedAt > 5.0;
 	}
+	// 0.6.9c: Game.RegenerateHead (SKSE's) called straight, not through the script machine: asking the script machine to call
+	// it crashed the game in its own lookup (an empty function slot in its Game script - another mod's unbound function).
+	// Here each slot is looked at under a guard, empty ones skipped. 1 = done, 0 = not found, -1 = no Game script, -2 = failed
+	int regenerateHeadGuarded(BSScript::ObjectTypeInfo* t, int& nulls)
+	{
+		__try {
+			auto*      it = t->GetGlobalFuncIter();
+			const auto n = t->GetNumGlobalFuncs();
+			int        found = 0;
+			for (std::uint32_t i = 0; it && i < n; ++i) {
+				BSScript::IFunction* f = it[i].func.get();
+				if (!f) {
+					++nulls;
+					continue;
+				}
+				const char* nm = f->GetName().c_str();
+				if (found || !nm || _stricmp(nm, "RegenerateHead") != 0 || !f->GetIsNative() || !f->GetIsStatic())
+					continue;
+				// SKSE's native functions: the callback right after the 0x50-byte NativeFunctionBase; void (StaticFunctionTag*)
+				auto cb = *reinterpret_cast<void (**)(void*)>(reinterpret_cast<std::uintptr_t>(f) + 0x50);
+				if (!cb)
+					return -2;
+				cb(nullptr);
+				found = 1;
+			}
+			return found;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return -2;
+		}
+	}
+	bool cfg_debugLog() { return Config::get().debugLog; }
+	int regenerateHead(int& nulls)
+	{
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm)
+			return -1;
+		BSTSmartPointer<BSScript::ObjectTypeInfo> type;
+		if (!vm->GetScriptObjectTypeNoLoad1(BSFixedString("Game"), type) || !type)
+			return -1;
+		return regenerateHeadGuarded(type.get(), nulls);
+	}
 	bool mawPartsMissing(PlayerCharacter* pc)
 	{
 		auto* base = pc ? pc->GetActorBase() : nullptr;
@@ -5379,12 +5420,14 @@ namespace
 		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt && gameSettled()) {
 			g_mawRegenAt = -1;
 			if (mawPartsMissing(pc) && g_mawRegenTries++ < 3) {
-				if (auto* vm = BSScript::Internal::VirtualMachine::GetSingleton()) {
-					BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
-					auto* args = MakeFunctionArguments();
-					vm->DispatchStaticCall("Game", "RegenerateHead", args, cb);
+				int nulls = 0;
+				const int r = regenerateHead(nulls);
+				if (r == 1)
 					logs::info("DeepFit: maw - its parts were left off his face; his head is regenerated (try {})", g_mawRegenTries);
-				}
+				else
+					logs::info("DeepFit: maw - its parts were left off his face; the game's RegenerateHead was not found ({}) - RaceMenu brings them back", r);
+				if (nulls && cfg_debugLog())
+					logs::info("DeepFit: (the script machine's Game script has {} empty function slot(s) - a mod left a function unbound)", nulls);
 				g_mawRegenAt = g_clock + 1.0;   // looked at again
 				g_mawTintAt = -1e9;
 				g_mawLogAt = g_clock + 2.0;
