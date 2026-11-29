@@ -5290,6 +5290,18 @@ namespace
 	// never drawn; RaceMenu's "regenerate head" brought them back) - so DeepFit looks, and asks the game to regenerate it
 	double g_mawRegenAt = -1;
 	int    g_mawRegenTries = 0;
+	// 0.6.9c: a save loading - the game's script machine is being rebuilt, so DeepFit asks it for nothing (Game.RegenerateHead
+	// asked of it then crashed the game) until the game has been running a few seconds after the load
+	std::atomic<bool> g_gameLoading{ false };
+	double g_loadedAt = -1e9;
+	bool gameSettled()
+	{
+		if (g_gameLoading.load())
+			return false;
+		if (auto* ui = UI::GetSingleton(); ui && (ui->IsMenuOpen("Loading Menu") || ui->IsMenuOpen("Main Menu")))
+			return false;
+		return g_clock - g_loadedAt > 5.0;
+	}
 	bool mawPartsMissing(PlayerCharacter* pc)
 	{
 		auto* base = pc ? pc->GetActorBase() : nullptr;
@@ -5364,7 +5376,7 @@ namespace
 			g_mawTintAt = g_clock;
 			tintMaw(pc);
 		}
-		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt) {
+		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt && gameSettled()) {
 			g_mawRegenAt = -1;
 			if (mawPartsMissing(pc) && g_mawRegenTries++ < 3) {
 				if (auto* vm = BSScript::Internal::VirtualMachine::GetSingleton()) {
@@ -5570,8 +5582,10 @@ void DeepFit::OnFrame(float delta)
 	if (g_tngAsk.exchange(false))
 		askTng();   // 0.4.0: TNG's sizes (again when the test page asks)
 
-	updateMaw();   // 0.6.5
-	updateNpcMaws();   // 0.6.8
+	if (!g_gameLoading.load()) {   // 0.6.9c: not while a save loads
+		updateMaw();   // 0.6.5
+		updateNpcMaws();   // 0.6.8
+	}
 	// collect loaded actors
 	std::vector<Actor*> actors;
 	if (auto* pc = PlayerCharacter::GetSingleton())
@@ -5850,4 +5864,18 @@ void DeepFit::AddHumanMouth()
 			return;
 	mouth->extraParts.push_back(hp);
 	logs::info("DeepFit: DeepFit's human mouth added to {} as an extra part (form {:08X})", mouth->GetFormEditorID() ? mouth->GetFormEditorID() : "the human mouth", hp->GetFormID());
+}
+
+// 0.6.9c: a save starts / finishes loading (main.cpp's SKSE messages)
+void DeepFit::OnGameLoad(bool a_starting)
+{
+	g_gameLoading.store(a_starting);
+	if (a_starting) {
+		g_mawRegenAt = -1;
+		g_mawRegenTries = 0;
+		g_mawRoot = nullptr;
+	} else {
+		g_loadedAt = g_clock;
+		g_mawRoot = nullptr;   // his face looked at again once the game runs
+	}
 }

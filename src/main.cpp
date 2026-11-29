@@ -27,6 +27,10 @@ namespace
 			DeepFit::Menu::Register();
 		if (a_msg->type == SKSE::MessagingInterface::kInputLoaded)
 			DeepFit::Install();
+		if (a_msg->type == SKSE::MessagingInterface::kPreLoadGame)
+			DeepFit::OnGameLoad(true);   // 0.6.9c
+		if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame || a_msg->type == SKSE::MessagingInterface::kNewGame)
+			DeepFit::OnGameLoad(false);
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 			Config::get().load();
 			DeepFit::LinkStaticBeards();   // 0.6.6
@@ -40,7 +44,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	logs::info("DeepFit 0.6.9b loading");
+	logs::info("DeepFit 0.6.9c loading");
 	Config::get().load();
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);
