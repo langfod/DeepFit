@@ -5223,6 +5223,23 @@ namespace
 	// 0.6.8b (DebugLog): every part of his face as the game built it - where it is, whether it is drawn, its first bones and textures.
 	// (a woman's maw was not drawn at all: this says whether it is missing, hidden, or somewhere else)
 	double g_mawLogAt = -1;
+	// 0.6.8c: after his face is built again the game sometimes leaves new head parts off it (the human and Khajiit maws were
+	// never drawn; RaceMenu's "regenerate head" brought them back) - so DeepFit looks, and asks the game to regenerate it
+	double g_mawRegenAt = -1;
+	int    g_mawRegenTries = 0;
+	bool mawPartsMissing(PlayerCharacter* pc)
+	{
+		auto* base = pc ? pc->GetActorBase() : nullptr;
+		auto* face = faceRoot(pc ? pc->Get3D(false) : nullptr);
+		if (!base || !face)
+			return false;
+		for (std::int8_t i = 0; base->headParts && i < base->numHeadParts; ++i) {
+			auto* hp = base->headParts[i];
+			if (hp && isMawPart(hp) && hp->formEditorID.c_str() && !face->GetObjectByName(hp->formEditorID))
+				return true;
+		}
+		return false;
+	}
 	void logMawFace(PlayerCharacter* pc)
 	{
 		auto* root = pc ? pc->Get3D(false) : nullptr;
@@ -5273,6 +5290,8 @@ namespace
 			if (applyMaw(pc)) {
 				pc->DoReset3D(false);
 				g_mawRoot = nullptr;
+				g_mawRegenAt = g_clock + 1.0;
+				g_mawRegenTries = 0;
 				return;
 			}
 			g_mawTintAt = -1e9;
@@ -5281,6 +5300,20 @@ namespace
 		if (g_clock - g_mawTintAt > 0.5) {
 			g_mawTintAt = g_clock;
 			tintMaw(pc);
+		}
+		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt) {
+			g_mawRegenAt = -1;
+			if (mawPartsMissing(pc) && g_mawRegenTries++ < 3) {
+				if (auto* vm = BSScript::Internal::VirtualMachine::GetSingleton()) {
+					BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
+					auto* args = MakeFunctionArguments();
+					vm->DispatchStaticCall("Game", "RegenerateHead", args, cb);
+					logs::info("DeepFit: maw - its parts were left off his face; his head is regenerated (try {})", g_mawRegenTries);
+				}
+				g_mawRegenAt = g_clock + 1.0;   // looked at again
+				g_mawTintAt = -1e9;
+				g_mawLogAt = g_clock + 2.0;
+			}
 		}
 		if (g_mawLogAt > 0 && g_clock > g_mawLogAt) {
 			g_mawLogAt = -1;
