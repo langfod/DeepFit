@@ -831,33 +831,44 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("The tongue in the maw: normal, long, forked, broad (wide and flat), pointed, thick (fuller and rounder) or serpent (long and thin, deeply forked). All of them stay inside the mouth.");
-			const char* styles[] = { T("Natural"), T("Ribbed"), T("Soft"), T("Pebbled"), T("Veined"), T("Reptile"), T("Dragon") };
-			if (ImGuiMCP::Combo(T("Texture"), &c.mawStyle, styles, 7)) {
+			const char* styles[] = { T("Natural"), T("Ribbed"), T("Soft"), T("Pebbled"), T("Veined"), T("Reptile"), T("Dragon"), T("Human") };
+			if (ImGuiMCP::Combo(T("Texture"), &c.mawStyle, styles, 8)) {
 				ch = true;
 				again = true;
 			}
-			Help("The look of the inside of the mouth: natural (soft folds, ridges on the roof of the mouth, fine veins), ribbed (strong paired ridges down the roof and floor), soft (long gentle folds, glossy), pebbled (fine bumps over shallow ridges), veined (pale, with branching veins), reptile (overlapping plates on the roof) or dragon (deep chevron ridges on the roof, wet folds below, a dark throat - the default). Coloured by the colours below. Your face is built again when it changes.");
+			Help("The look of the inside of the mouth: natural (soft folds, ridges on the roof of the mouth, fine veins), ribbed (strong paired ridges down the roof and floor), soft (soft pillowy pads with creases between, glossy), pebbled (fine bumps over shallow ridges), veined (a net of raised branching veins), reptile (overlapping plates on the roof), dragon (deep chevron ridges on the roof, wet folds below, a dark throat - the default) or human (a person's mouth: smooth, a few soft ridges behind the front teeth). Coloured by the colours below - they now come out as picked (they used to come out much paler). Your face is built again when it changes.");
 			const char* ttex[] = { T("Natural"), T("Velvet"), T("Smooth"), T("Rough"), T("Scaled"), T("Ridged"), T("Two-tone"), T("Dragon") };
 			if (ImGuiMCP::Combo(T("Tongue texture"), &c.mawTongueTex, ttex, 8)) {
 				ch = true;
 				again = true;
 			}
-			Help("The tongue's own look: natural, velvet (dense fine bumps, matte), smooth (glossy, a groove down the middle), rough (bumps and backward barbs, like a cat's), scaled (small overlapping scales), ridged (ridges across it, like DegenMaw's mouth), two-tone (a pale body, a darker tip) or dragon (smooth and very wet, a deep groove - the default). Your face is built again when it changes.");
+			Help("The tongue's own look: natural, velvet (dense fine bumps, matte), smooth (glossy, a groove down the middle), rough (bumps and backward barbs, like a cat's), scaled (small overlapping scales), ridged (ridges across it, like DegenMaw's mouth), two-tone (a pale body, a darker tip) or dragon (rows of hard backward chevron scutes, a ridge down the middle, a bare dark tip - the default). Your face is built again when it changes.");
 			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs") };
 			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 3)) {
 				ch = true;
 				again = true;
 			}
-			Help("The maw's teeth: as made, thick (sturdier teeth), or fangs (long fangs at the front - on a human mouth, the canines). Your face is built again when it changes.");
+			Help("The maw's teeth: as made, thick (sturdier teeth), or fangs (long fangs: a human's canines, a Khajiit's sabre canines, an Argonian's two long fangs a side). Your face is built again when it changes.");
+			// 0.6.9: vampires' teeth over everything else
+			{
+				const char* vt[] = { T("As everyone else"), T("As made"), T("Thick"), T("Fangs") };
+				int sel = c.vampTeeth + 1;
+				if (ImGuiMCP::Combo(T("Vampires' teeth"), &sel, vt, 4)) {
+					c.vampTeeth = sel - 1;
+					ch = true;
+					again = true;
+				}
+				Help("Vampires (you, and NPCs with maws) always get these teeth, whatever is chosen above or picked for an NPC. As everyone else: no difference for vampires.");
+			}
 			ch |= Slider("Wetness", &c.mawWet, 0.0f, 1.0f, "%.2f");
-			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. Shows at once.");
+			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. 0 is no shine at all (the teeth keep a faint sheen). Shows at once.");
 			ch |= Check("NPCs get maws too", &c.npcMaws);
 			Help("NPCs with High Poly Head faces the game builds in game (no pre-made FaceGen face) get DeepFit's maw too, each its own: a tongue, teeth, sometimes a coloured tip, and colours picked from its skin. The same NPC always gets the same one. NPCs with pre-made faces keep their own mouths. Which tongues and textures each head may get is ticked below.");
 			if (c.npcMaws) {
 				// 0.6.8: per head, the tongues and textures NPCs may get (some don't want forked tongues on humans)
 				static const char* const heads[4] = { "Argonian men", "Human men", "Human women", "Khajiit men" };
 				static const char* const tg[7] = { "Normal", "Long", "Forked", "Broad", "Pointed", "Thick", "Serpent" };
-				static const char* const mt[7] = { "Natural", "Ribbed", "Soft", "Pebbled", "Veined", "Reptile", "Dragon" };
+				static const char* const mt[8] = { "Natural", "Ribbed", "Soft", "Pebbled", "Veined", "Reptile", "Dragon", "Human" };
 				static const char* const tt[8] = { "Natural", "Velvet", "Smooth", "Rough", "Scaled", "Ridged", "Two-tone", "Dragon" };
 				bool npcCh = false;
 				auto ticks = [&](const char* title, int* mask, const char* const* names, int n) {
@@ -878,7 +889,7 @@ namespace DeepFit::Menu
 					ImGuiMCP::PushID(k);
 					if (ImGuiMCP::CollapsingHeader(T(heads[k]))) {
 						ticks("Tongues NPCs may get", &c.npcTongues[k], tg, 7);
-						ticks("Mouth textures NPCs may get", &c.npcMawTex[k], mt, 7);
+						ticks("Mouth textures NPCs may get", &c.npcMawTex[k], mt, 8);
 						ticks("Tongue textures NPCs may get", &c.npcTongueTex[k], tt, 8);
 					}
 					ImGuiMCP::PopID();

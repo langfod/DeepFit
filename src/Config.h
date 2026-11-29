@@ -85,13 +85,14 @@ struct Config
 	// 0.6.8: per head (0 Argonian men, 1 human men, 2 human women, 3 Khajiit men), which tongues / mouth textures / tongue textures
 	// NPCs may get (bit n = option n on the Mouth colour page). Humans: no forked or serpent tongue, no reptile mouth, no scaled tongue.
 	int         npcTongues[4] = { 0x7F, 0x3B, 0x3B, 0x7F };
-	int         npcMawTex[4] = { 0x7F, 0x5F, 0x5F, 0x7F };
+	int         npcMawTex[4] = { 0x7F, 0xDF, 0xDF, 0x7F };   // (0.6.9: humans may get the human texture)
 	int         npcTongueTex[4] = { 0xFF, 0xEF, 0xEF, 0xFF };
 	bool        tipOn = false;                         // 0.6.8: a second colour towards the tongue's tip
 	float       tipColour[3] = { 0.35f, 0.10f, 0.20f };
 	float       tipStrength = 0.8f;                    //   ... how strong (0-1)
 	float       tipHueShift = 160.0f;                  //   ... from his skin, with "Match my skin"
-	int         mawStyle = 6;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8, the default)
+	int         mawStyle = 6;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8, the default), 7 human (0.6.9)
+	int         vampTeeth = -1;                        // 0.6.9: vampires' teeth over everything else: -1 as everyone else, 0 as made, 1 thick, 2 fangs
 	int         mawTeeth = 0;                          // 0.6.8: 0 as made, 1 thick, 2 fangs
 	float       mawWet = 0.6f;                         // 0.6.7: how wet it looks (its shine), 0-1
 	bool        mawSkinSmart = false;                  // colours from his skin (with Anatomica)

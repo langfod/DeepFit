@@ -4654,14 +4654,34 @@ namespace
 	const char* const kMawNames[4] = { "Argonian", "human", "human (women's)", "Khajiit" };
 	const char* const kTongueNames[7] = { "normal", "long", "forked", "broad", "pointed", "thick", "serpent" };
 	// 0.6.7: the textures (DeepFit.esp's texture sets) - 0.6.8: 6 for the inside of the mouth, 5 for the tongue (its own choice)
-	BGSTextureSet*    g_mawTex[7]{};      // 0.6.8: + dragon
+	BGSTextureSet*    g_mawTex[8]{};      // 0.6.8: + dragon (0.6.9: + human)
 	BGSTextureSet*    g_tongueTex[8]{};   // 0.6.8: + ridged, two-tone, dragon
 	bool              g_mawTexSet = false;
-	const char* const kStyleNames[7] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon" };
+	const char* const kStyleNames[8] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon", "human" };
 	BGSHeadPart*      g_tongueAlt[16]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
 	BGSHeadPart*      g_tongueTip[28]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
 	BGSHeadPart*      g_mawTeethAlt[8]{};   // 0.6.8: per maw, its thick and fanged teeth
 	const char* const kTeethNames[3] = { "", " (thick teeth)", " (fangs)" };
+	BGSTextureSet* mawTexOr(int style)   // 0.6.9: the chosen texture set (the natural one if this DeepFit.esp lacks it)
+	{
+		const int i = std::clamp(style, 0, 7);
+		return g_mawTex[i] ? g_mawTex[i] : g_mawTex[0];
+	}
+	// 0.6.9: a vampire's teeth - the menu's "Vampires' teeth", over everything else (-1: as everyone else)
+	bool isVampireRace(const TESRace* r)
+	{
+		if (!r)
+			return false;
+		if (r->HasKeywordString("Vampire"))
+			return true;
+		const char* e = r->GetFormEditorID();
+		return e && std::strstr(e, "Vampire") != nullptr;
+	}
+	int teethFor(const TESRace* r, int v)
+	{
+		const int vt = Config::get().vampTeeth;
+		return vt >= 0 && isVampireRace(r) ? std::clamp(vt, 0, 2) : std::clamp(v, 0, 2);
+	}
 	BGSHeadPart* mawTeeth(int kind, int v)   // 0 as made (the maw's own), 1 thick, 2 fangs
 	{
 		if (v <= 0)
@@ -4677,8 +4697,9 @@ namespace
 		if (!g_mawTexSet)
 			if (auto* dh = TESDataHandler::GetSingleton()) {
 				bool all = true;
-				for (int i = 0; i < 7; ++i)
-					all &= (g_mawTex[i] = dh->LookupForm<BGSTextureSet>(0x840 + i, kMawPlugin)) != nullptr;
+				for (int i = 0; i < 8; ++i)   // (0.6.9: the 8th - human - only in a 0.6.9 DeepFit.esp; the first 7 are enough)
+					if ((g_mawTex[i] = dh->LookupForm<BGSTextureSet>(0x840 + i, kMawPlugin)) == nullptr && i < 7)
+						all = false;
 				for (int i = 0; i < 8; ++i)
 					all &= (g_tongueTex[i] = dh->LookupForm<BGSTextureSet>(0x850 + i, kMawPlugin)) != nullptr;
 				g_mawTexSet = all;
@@ -4854,13 +4875,14 @@ namespace
 			allowMawRace(pc->GetRace());
 			allowMawRace(base->GetRace());
 			next.push_back(g_mawParts[kind * 5]);
-			next.push_back(mawTeeth(kind, std::clamp(cfg.mawTeeth, 0, 2)));
+			const int teethV = teethFor(pc->GetRace(), cfg.mawTeeth);   // 0.6.9: a vampire's own choice
+			next.push_back(mawTeeth(kind, teethV));
 			const int tg = std::clamp(cfg.mawTongue, 0, 6);
 			next.push_back(mawTongue(kind, tg));
 			BGSHeadPart* tip = cfg.tipOn ? mawTip(kind, tg) : nullptr;   // 0.6.8: the tip colour
 			if (tip)
 				next.push_back(tip);
-			mawSay(std::format("On: DeepFit's {} maw with the {} tongue{}{}.", kMawNames[kind], kTongueNames[tg], kTeethNames[std::clamp(cfg.mawTeeth, 0, 2)], tip ? ", a coloured tip" : cfg.tipOn ? " (no tip colour: an older DeepFit.esp)" : ""));
+			mawSay(std::format("On: DeepFit's {} maw with the {} tongue{}{}.", kMawNames[kind], kTongueNames[tg], kTeethNames[teethV], tip ? ", a coloured tip" : cfg.tipOn ? " (no tip colour: an older DeepFit.esp)" : ""));
 		} else {
 			if (kind < 0 || !sexOk)
 				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian and Khajiit men and human men and women for now.");
@@ -4907,7 +4929,7 @@ namespace
 					texChanged = have;   // (not on him yet: the new parts are built with it anyway)
 				}
 			};
-			set(g_mawParts[kind * 5], g_mawTex[std::clamp(cfg.mawStyle, 0, 6)]);
+			set(g_mawParts[kind * 5], mawTexOr(cfg.mawStyle));
 			for (int t = 0; t < 7; ++t) {   // (the teeth keep theirs; the tip layer wears the tongue's texture)
 				set(mawTongue(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
 				set(mawTip(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
@@ -4915,7 +4937,7 @@ namespace
 		}
 		if (next == cur) {
 			if (texChanged)
-				logs::info("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 6)]);
+				logs::info("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 7)]);
 			return texChanged;
 		}
 		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
@@ -5022,10 +5044,12 @@ namespace
 			if (!teeth && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
 				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = colour(tip ? 2 : tongue ? 1 : 0);
 			// 0.6.7: how wet it looks - its shine (the teeth a little less)
-			const float wet = std::clamp(Config::get().mawWet, 0.0f, 1.0f) * (teeth ? 0.35f : 1.0f);   // (0.6.8: teeth less - they shone blue in cold light)
+			// 0.6.9: wetness 0 is no shine at all on the mouth and tongue (a little was always left - a glare with it off);
+			// the teeth keep a faint enamel sheen
+			const float w   = std::clamp(Config::get().mawWet, 0.0f, 1.0f);
 			auto*       mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
-			mat->specularPower = 20.0f + 100.0f * wet * wet;   // 0.6.8b: a tighter, softer shine (wetness 1 glowed white)
-			mat->specularColorScale = 0.05f + 0.9f * wet;
+			mat->specularPower = teeth ? 30.0f + 60.0f * w * w : 20.0f + 100.0f * w * w;   // 0.6.8b: a tighter, softer shine (wetness 1 glowed white)
+			mat->specularColorScale = teeth ? 0.04f + 0.3f * w : 0.9f * w;
 			mat->specularColor = NiColor(1.0f, 1.0f, 1.0f);
 			if (tip)   // 0.6.8: how strong the tip colour is (its layer's see-through-ness)
 				mat->materialAlpha = std::clamp(tipA, 0.0f, 1.0f);
@@ -5098,10 +5122,10 @@ namespace
 		};
 		NpcMaw m;
 		m.tongue = pick(cfg.npcTongues[kind], 7, std::clamp(cfg.mawTongue, 0, 6));
-		m.mawTex = pick(cfg.npcMawTex[kind], 7, std::clamp(cfg.mawStyle, 0, 6));
+		m.mawTex = pick(cfg.npcMawTex[kind], g_mawTex[7] ? 8 : 7, std::clamp(cfg.mawStyle, 0, g_mawTex[7] ? 7 : 6));
 		m.tongueTex = pick(cfg.npcTongueTex[kind], 8, std::clamp(cfg.mawTongueTex, 0, 7));
 		const float t = rnd();
-		m.teeth = t < 0.6f ? 0 : t < 0.85f ? 1 : 2;
+		m.teeth = teethFor(face->GetRace(), t < 0.6f ? 0 : t < 0.85f ? 1 : 2);   // 0.6.9: vampires as the menu says
 		m.tip = rnd() < 0.35f;
 		m.tipA = 0.55f + 0.45f * rnd();
 		const auto& sk = face->bodyTintColor;
