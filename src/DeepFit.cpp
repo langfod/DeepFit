@@ -4916,6 +4916,18 @@ namespace
 					}
 					logs::info("DeepFit: maw -   the file is {}seen in Data ({} bytes){}; teeth meshes the game sees there: {}", seen ? "" : "NOT ", size,
 						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), near.empty() ? "none" : near);
+					{   // the game's own file reader (loose or packed), as the mesh loader uses it
+						const auto bytes = readGameFile(hp->GetModel());
+						logs::info("DeepFit: maw -   the game's file reader gives {} bytes{}", bytes.size(), bytes.size() >= 20 ? std::string(" - starts \"") + std::string(bytes.data(), 20) + "\"" : std::string());
+					}
+					// the same mesh asked for as the head part names it (no "meshes\\" in front), and in lower case
+					std::string low = path;
+					std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+					for (const std::string& alt : { std::string(hp->GetModel()), low }) {
+						NiPointer<NiNode> o2;
+						const auto e2 = BSModelDB::Demand(alt.c_str(), o2, args);
+						logs::info("DeepFit: maw -   asked for as {}: error {}{}", alt, static_cast<int>(e2), o2 ? " (loaded)" : "");
+					}
 				}
 			}
 		}
