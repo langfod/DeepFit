@@ -2787,8 +2787,11 @@ namespace
 			const char* nm = g ? g->name.c_str() : nullptr;
 			if (!nm || std::strncmp(nm, "DF_", 3) != 0 || !std::strstr(nm, "MawTeeth"))
 				return;
-			if (std::find_if(r.mawTeethCulled.begin(), r.mawTeethCulled.end(), [&](auto& x) { return x.get() == o; }) == r.mawTeethCulled.end())
+			if (std::find_if(r.mawTeethCulled.begin(), r.mawTeethCulled.end(), [&](auto& x) { return x.get() == o; }) == r.mawTeethCulled.end()) {
 				r.mawTeethCulled.emplace_back(o);
+				if (cfg.debugLog)
+					logs::info("DeepFit: {} hidden for the scene", nm);
+			}
 			o->SetAppCulled(true);
 		});
 		// 0.4.7: a mouth whose teeth hang on their own bone (DeepFit's Argonian mouth): only that bone is shrunk - his
@@ -4894,8 +4897,27 @@ namespace
 			const auto e = BSModelDB::Demand(path.c_str(), out, args);
 			if (e == BSResource::ErrorCode::kNone && out)
 				g_mawPreload.emplace(path, out);
-			else if (Config::get().debugLog)
+			else if (Config::get().debugLog) {
 				logs::info("DeepFit: maw - {} did not load (error {})", path, static_cast<int>(e));
+				// 0.6.9g: what the game's Data folder (as MO2 shows it to the game) holds there
+				static std::unordered_set<std::string> told;
+				if (told.insert(path).second) {
+					std::error_code ec;
+					const std::filesystem::path full = std::filesystem::path("Data") / path;
+					const bool seen = std::filesystem::exists(full, ec);
+					const std::uintmax_t size = seen ? std::filesystem::file_size(full, ec) : 0;
+					std::string near;
+					int n = 0;
+					std::error_code ec2;
+					for (std::filesystem::directory_iterator it(full.parent_path(), ec2), end; !ec2 && it != end; it.increment(ec2)) {
+						const auto nm = it->path().filename().string();
+						if (nm.find("teeth") != std::string::npos && nm.ends_with(".nif") && n++ < 40)
+							near += nm + " ";
+					}
+					logs::info("DeepFit: maw -   the file is {}seen in Data ({} bytes){}; teeth meshes the game sees there: {}", seen ? "" : "NOT ", size,
+						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), near.empty() ? "none" : near);
+				}
+			}
 		}
 	}
 	// on or off, and which tongue, as the settings say (only a man of an Argonian race for now); true = his face changed
