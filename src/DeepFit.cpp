@@ -4848,6 +4848,106 @@ namespace
 		auto* f = hp ? hp->GetFile(0) : nullptr;
 		return f ? std::format("{}|{:X}", f->GetFilename(), hp->GetLocalFormID()) : std::string();
 	}
+	// 0.6.9l: a solid part (horn, tusk...) that has its own expression .tri: its talking shapes made solid too (the author's
+	// bent it vertex by vertex - a whisker horn kinked in the middle as he spoke). Written to DeepFit\Beards\Solid and named in
+	// the head part at the next game start (SolidBeards.txt: plugin|ID=ours|its own)
+	constexpr const char* kSolidList = "Data/SKSE/Plugins/DeepFit/SolidBeards.txt";
+	std::string solidRel(const BGSHeadPart* hp) { auto r = staticRel(hp); return r.replace(r.find("Static"), 6, "Solid"); }
+	void makeSolidOwnTri(BGSHeadPart* hp, const Receiver::Beard& b)
+	{
+		const char* cur = hp ? hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel() : nullptr;
+		if (!cur || !*cur)
+			return;
+		const std::string ours = solidRel(hp), key = staticKey(hp);
+		std::string       orig = cur;
+		if (lowerPath(orig) == lowerPath(ours)) {   // already ours: its own is in the list
+			std::ifstream in(kSolidList);
+			std::string   line;
+			orig.clear();
+			while (std::getline(in, line))
+				if (line.rfind(key + "=", 0) == 0)
+					if (const auto bar = line.rfind('|'); bar != std::string::npos && bar > key.size())
+						orig = line.substr(bar + 1);
+			while (!orig.empty() && (orig.back() == '\r' || orig.back() == ' '))
+				orig.pop_back();
+			if (orig.empty())
+				return;
+		}
+		std::vector<char> src = readGameFile(lowerPath(orig));
+		auto i32 = [&](std::size_t o) { std::int32_t v = 0; if (o + 4 <= src.size()) std::memcpy(&v, src.data() + o, 4); return v; };
+		if (src.size() < 64 || std::memcmp(src.data(), "FRTRI003", 8) != 0)
+			return;
+		const std::int32_t nv = i32(8), nt = i32(12), nuv = i32(28), fl = i32(32), nm = i32(36), nmv = i32(44);
+		if (nv <= 0 || static_cast<std::uint32_t>(nv) != b.n || b.dist.size() != b.n)
+			return;
+		const std::size_t vEnd = 64 + static_cast<std::size_t>(nv) * 12, tOff = vEnd + static_cast<std::size_t>(std::max(nmv, 0)) * 12;
+		const std::size_t mStart = tOff + static_cast<std::size_t>(std::max(nt, 0)) * 12 + ((fl & 1) ? static_cast<std::size_t>(std::max(nuv, 0)) * 8 + static_cast<std::size_t>(std::max(nt, 0)) * 12 : 0);
+		if (mStart > src.size())
+			return;
+		std::vector<NiPoint3>      rest(nv);
+		std::vector<std::uint32_t> tt;
+		for (std::int32_t i = 0; i < nv; ++i)
+			std::memcpy(&rest[i].x, src.data() + 64 + static_cast<std::size_t>(i) * 12, 12);
+		for (std::int32_t t = 0; t < nt * 3; ++t)
+			tt.push_back(static_cast<std::uint32_t>(i32(tOff + static_cast<std::size_t>(t) * 4)));
+		const RigidPieces  rp = rigidPieces(rest, tt);
+		const float        reach = std::max(Config::get().beardReach, 0.1f);
+		std::vector<float> rw(nv);
+		for (std::int32_t i = 0; i < nv; ++i)
+			rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
+		std::vector<char> out(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(mStart));
+		std::size_t       at = mStart;
+		std::vector<NiPoint3> d(nv);
+		for (std::int32_t m = 0; m < nm; ++m) {
+			const std::int32_t l = i32(at);
+			if (l <= 0 || at + 8 + l + static_cast<std::size_t>(nv) * 6 > src.size())
+				return;
+			float sc = 0.0f;
+			std::memcpy(&sc, src.data() + at + 4 + l, 4);
+			const std::int16_t* dl = reinterpret_cast<const std::int16_t*>(src.data() + at + 8 + l);
+			for (std::int32_t i = 0; i < nv; ++i)
+				d[i] = NiPoint3(dl[i * 3] * sc, dl[i * 3 + 1] * sc, dl[i * 3 + 2] * sc);
+			rigidApply(rp, d, rw, Config::get().beardSolidFollow);
+			float mx = 1e-6f;
+			for (const auto& q : d)
+				mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
+			const float k = mx / 32767.0f;
+			out.insert(out.end(), src.begin() + static_cast<std::ptrdiff_t>(at), src.begin() + static_cast<std::ptrdiff_t>(at + 4 + l));   // its length and name
+			out.insert(out.end(), reinterpret_cast<const char*>(&k), reinterpret_cast<const char*>(&k) + 4);
+			for (std::int32_t i = 0; i < nv; ++i) {
+				const std::int16_t sv[3] = { static_cast<std::int16_t>(std::lround(d[i].x / k)), static_cast<std::int16_t>(std::lround(d[i].y / k)),
+					static_cast<std::int16_t>(std::lround(d[i].z / k)) };
+				out.insert(out.end(), reinterpret_cast<const char*>(sv), reinterpret_cast<const char*>(sv) + 6);
+			}
+			at += 8 + l + static_cast<std::size_t>(nv) * 6;
+		}
+		out.insert(out.end(), src.begin() + static_cast<std::ptrdiff_t>(at), src.end());   // (its modifiers, as they were)
+		const std::filesystem::path path = std::filesystem::path("Data\\meshes") / ours;
+		std::error_code             ec;
+		bool                        same = false;
+		if (std::filesystem::exists(path, ec)) {
+			std::ifstream     in(path, std::ios::binary);
+			std::vector<char> old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			same = old == out;
+		}
+		if (!same) {
+			std::filesystem::create_directories(path.parent_path(), ec);
+			std::ofstream f(path, std::ios::binary | std::ios::trunc);
+			f.write(out.data(), static_cast<std::streamsize>(out.size()));
+		}
+		bool listed = false;
+		{
+			std::ifstream in(kSolidList);
+			std::string   line;
+			while (std::getline(in, line))
+				listed |= line.rfind(key + "=", 0) == 0;
+		}
+		if (!listed && !key.empty()) {
+			std::ofstream f(kSolidList, std::ios::app);
+			f << key << "=" << ours << "|" << orig << "\n";
+			logs::info("DeepFit: beards - {} is solid: its talking shapes made solid too (from the next game start)", hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?");
+		}
+	}
 	// a static mesh's vertices (from its skin's vertex buffer, in its own mesh space) and triangles
 	bool staticVerts(BSGeometry* g, std::vector<NiPoint3>& out, std::vector<std::uint16_t>& tris, std::vector<float>& uv)
 	{
@@ -4933,6 +5033,18 @@ namespace
 		const float           reach = std::max(cfg.beardReach, 0.1f);
 		std::int32_t          nm = 0;
 		std::vector<NiPoint3> d(nv);
+		// 0.6.9l: a solid part (a horn, tusk, hook...) moves as one piece when he talks too - bent vertex by vertex, a whisker
+		// horn kinked in the middle as he spoke
+		const bool         rigid = rigidPart(hp);
+		RigidPieces        rp;
+		std::vector<float> rw;
+		if (rigid) {
+			std::vector<std::uint32_t> tt(tris.begin(), tris.end());
+			rp = rigidPieces(pts, tt);
+			rw.resize(nv);
+			for (std::int32_t i = 0; i < nv; ++i)
+				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
+		}
 		for (std::int32_t m = 0; m < fnm && at + 4 <= src.size(); ++m) {
 			const std::int32_t l = i32(at);
 			if (l <= 0 || at + 8 + l + static_cast<std::size_t>(fnv) * 6 > src.size())
@@ -4955,6 +5067,12 @@ namespace
 				d[i] = (b.toBeard * h) * (b.toBeardK * fade);
 				mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
 			}
+			if (rigid && mx >= 1e-4f) {
+				rigidApply(rp, d, rw, cfg.beardSolidFollow);
+				mx = 0.0f;
+				for (const auto& q : d)
+					mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
+			}
 			if (mx < 1e-4f)
 				continue;
 			const float        k = mx / 32767.0f;
@@ -4973,7 +5091,13 @@ namespace
 		const std::string           rel = staticRel(hp);
 		const std::filesystem::path path = std::filesystem::path("Data\\meshes") / rel;
 		std::error_code             ec;
-		if (!std::filesystem::exists(path, ec)) {
+		bool                        same = false;   // 0.6.9l: written again when it changed (a solid part's, made before 0.6.9l, bent)
+		if (std::filesystem::exists(path, ec)) {
+			std::ifstream     in(path, std::ios::binary);
+			std::vector<char> old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			same = old == out;
+		}
+		if (!same) {
 			std::filesystem::create_directories(path.parent_path(), ec);
 			std::ofstream f(path, std::ios::binary | std::ios::trunc);
 			f.write(out.data(), static_cast<std::streamsize>(out.size()));
@@ -5152,8 +5276,11 @@ namespace
 			}
 			if (isStatic)
 				makeStaticBeardTri(r, hp, b, pts, staticTris, staticUV);   // 0.6.6
-			else
+			else {
 				makeBeardTri(r, hp, b, act);   // 0.5.2
+				if (rigidPart(hp))
+					makeSolidOwnTri(hp, b);   // 0.6.9l
+			}
 			r.beards.push_back(std::move(b));
 		}
 		if (Config::get().debugLog)
@@ -6099,7 +6226,7 @@ namespace
 					mine = true;
 					tongue = true;
 				}
-			for (int i = 0; i < 20; ++i)
+			for (int i = 0; i < kMawKinds * 5; ++i)   // (0.6.9m: all five maws - the Khajiit woman's was never coloured: white)
 				if (g_mawParts[i] && g_mawParts[i]->formEditorID.c_str() && std::strcmp(o->name.c_str(), g_mawParts[i]->formEditorID.c_str()) == 0) {
 					mine = true;
 					tongue = i % 5 >= 2;
@@ -7193,6 +7320,29 @@ void DeepFit::LinkStaticBeards()
 	}
 	if (n)
 		logs::info("DeepFit: beards - {} static beard part(s) given their expression files", n);
+	// 0.6.9l: solid parts with their own expression file: given DeepFit's solid one
+	std::ifstream sin(kSolidList);
+	int           ns = 0;
+	while (dh && std::getline(sin, line)) {
+		while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+			line.pop_back();
+		const auto eq = line.find('='), bar = line.find('|'), bar2 = line.rfind('|');
+		if (eq == std::string::npos || bar == std::string::npos || bar > eq || bar2 <= eq)
+			continue;
+		const std::string rel = line.substr(eq + 1, bar2 - eq - 1);
+		BGSHeadPart*      hp = nullptr;
+		try {
+			hp = dh->LookupForm<BGSHeadPart>(static_cast<FormID>(std::stoul(line.substr(bar + 1, eq - bar - 1), nullptr, 16)), line.substr(0, bar));
+		} catch (...) {
+		}
+		std::error_code ec;
+		if (!hp || !std::filesystem::exists(std::filesystem::path("Data\\meshes") / rel, ec) || !Config::get().beardFollow)
+			continue;
+		hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].SetModel(rel.c_str());
+		++ns;
+	}
+	if (ns)
+		logs::info("DeepFit: beards - {} solid beard part(s) given their solid expression files", ns);
 }
 
 std::string DeepFit::MawText()
