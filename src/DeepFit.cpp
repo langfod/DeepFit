@@ -269,6 +269,7 @@ namespace
 		std::vector<NiPointer<NiAVObject>> mawTeethCulled;   // 0.6.9h: DeepFit's maw teeth, hidden whole for the scene
 		std::vector<NiPointer<NiAVObject>> teethBones;    // 0.4.7: "DF Teeth Only" bones in his mouth parts (the teeth alone - the tongue stays)
 		float                  hideScan = 0.0f;
+		const NiAVObject*      hideRoot = nullptr;   // 0.6.9l
 		NiPointer<NiNode>      teethNode;
 		NiPointer<NiNode>      teethHideNode;            // 0.5.2: the teeth slot of DeepFit's mouths hangs here, shrunk
 		std::vector<TeethHook> teethSlots;
@@ -340,6 +341,8 @@ namespace
 		BeardHead              beardHead;
 		std::vector<Beard>     beards;
 		float                  beardScan = 0.0f;
+		int                    beardTries = 0;            // 0.6.9l: reads of a face with none of DeepFit's morphs (given up after 3)
+		const NiAVObject*      beardTriedGeo = nullptr;
 		double                 gulpSounded = -1e9, gagSounded = -1e9, gaspSounded = -1e9;   // 0.4.4    // 0.4.2: a partner's schlong near him this frame (in a scene)   // 0.4.2: fx/fy/fz found from his mouth (until then his head bone's axes)
 	};
 
@@ -538,7 +541,21 @@ namespace
 		Crit        kind = Crit::None;
 		const char* noun = "";
 	};
-	CritInfo critOf(FormID giver)   // None: a person (werewolves, werebears and Vampire Lords too), or no MNC
+	CritInfo critOfUncached(FormID giver);
+	CritInfo critOf(FormID giver)   // 0.6.9l: remembered for each partner (asked several times a frame)
+	{
+		if (!giver || !mncOn())
+			return {};
+		static std::unordered_map<FormID, std::pair<CritInfo, const TESRace*>> cache;
+		auto* a = TESForm::LookupByID<Actor>(giver);
+		const TESRace* race = a ? a->GetRace() : nullptr;   // (a werewolf's race changes - looked at again then)
+		if (auto it = cache.find(giver); it != cache.end() && it->second.second == race)
+			return it->second.first;
+		const CritInfo ci = critOfUncached(giver);
+		cache[giver] = { ci, race };
+		return ci;
+	}
+	CritInfo critOfUncached(FormID giver)
 	{
 		if (!giver || !mncOn())
 			return {};
@@ -2337,7 +2354,7 @@ namespace
 			}
 		};
 		scan("DeepFit");
-		if (k.files.empty() && kind == "gulp")
+		if (k.files.empty() && (kind == "gulp" || kind == "gag"))   // 0.6.9l: Anatomica's gag sounds too, when DeepFit has none
 			scan("Anatomica");
 		std::sort(k.files.begin(), k.files.end());
 		logs::info("DeepFit: {} sound file(s) for \"{}\"", k.files.size(), kind);
@@ -2404,8 +2421,9 @@ namespace
 		}
 		if (r.gagAt > r.gagSounded) {
 			r.gagSounded = r.gagAt;
-			if (g_clock - r.gagAt < 0.5 && (own(r.gagAt) || !cfg.soundOwnOnly))
-				playSound("gag", a, cfg.soundGag);
+			// 0.6.9l: every gag, Anatomica's too (Anatomica 2.7e stays quiet when DeepFit is installed - DeepFit plays it)
+			if (g_clock - r.gagAt < 0.5)
+				playSound("gag", a, cfg.soundGag * std::clamp(0.7f + 0.3f * r.gagK, 0.7f, 1.3f));
 		}
 		if (r.coughAt > r.coughSounded && g_clock >= r.coughAt) {   // 0.6.9i: a cough (Sound\Fx\DeepFit\cough, else a gag sound)
 			r.coughSounded = r.coughAt;
@@ -2590,7 +2608,21 @@ namespace
 		return std::isfinite(k) ? std::clamp(k, 0.1f, 1.0f) : 0.6f;
 	}
 	// 0.6.9i: a beast gives more - a werewolf / werebear / Vampire Lord 2.5 times a man's load, other creatures twice
-	float giverLoad(FormID giver)
+	float giverLoadUncached(FormID giver);
+	float giverLoad(FormID giver)   // 0.6.9l: remembered for each partner and race
+	{
+		static std::unordered_map<FormID, std::pair<float, const TESRace*>> cache;
+		auto*          a = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
+		const TESRace* race = a ? a->GetRace() : nullptr;
+		if (!race)
+			return 1.0f;
+		if (auto it = cache.find(giver); it != cache.end() && it->second.second == race)
+			return it->second.first;
+		const float k = giverLoadUncached(giver);
+		cache[giver] = { k, race };
+		return k;
+	}
+	float giverLoadUncached(FormID giver)
 	{
 		auto* a = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
 		auto* race = a ? a->GetRace() : nullptr;
@@ -2676,6 +2708,8 @@ namespace
 			if (cfg.critKnotTie && knotted && r.full && r.depthK > 0.5f) {
 				r.tieUntil = g_clock + cfg.critTieSecs;
 				r.tied = true;
+				if (act)
+					playSound("knot", act.get(), cfg.soundGag);   // 0.6.9l: Sound\Fx\DeepFit\knot (the optional sound pack)
 				if (act)
 					snSend("DeepFitSN_Tied", act.get(), std::format("{}'s knot swells behind {}'s lips, tying his jaw open round it.", giverName(r.giver), nameOf(act.get())), cfg.critTieSecs);
 			}
@@ -3448,10 +3482,12 @@ namespace
 				}
 			}
 		r.hideScan -= delta;
-		if (r.hideScan > 0.0f && (!r.teethHidden.empty() || !r.teethBones.empty()))
-			return;
-		r.hideScan = 1.0f;   // again every second (the face is sometimes rebuilt)
 		auto* root = act ? act->Get3D(false) : nullptr;
+		// 0.6.9l: looked through again every five seconds (it was every second), and at once when his 3D is rebuilt
+		if (r.hideScan > 0.0f && root == r.hideRoot && (!r.teethHidden.empty() || !r.teethBones.empty()))
+			return;
+		r.hideScan = 5.0f;
+		r.hideRoot = root;
 		if (!root)
 			return;
 		// 0.6.9h: DeepFit's maw teeth hidden whole (their lower teeth ride his jaw bones, not the teeth bone; the gums are in
@@ -5145,7 +5181,15 @@ namespace
 			int morphs = 0;   // (0.5.2: read again while none of DeepFit's morphs were found in its .tri files)
 			for (auto& m : r.beardHead.morph)
 				morphs += m.empty() ? 0 : 1;
-			if (!r.beardHead.geo || fo != r.beardHead.geo.get() || morphs == 0) {
+			// 0.6.9l: a face with none of DeepFit's morphs (a werewolf's) is read three times, not every four seconds for good
+			if (fo != r.beardTriedGeo) {
+				r.beardTriedGeo = fo;
+				r.beardTries = 0;
+			}
+			const bool retry = morphs == 0 && r.beardTries < 3;
+			if (!r.beardHead.geo || fo != r.beardHead.geo.get() || retry) {
+				if (morphs == 0)
+					++r.beardTries;
 				for (auto& b : r.beards)
 					if (b.geo && b.culled)
 						b.geo->SetAppCulled(false);
@@ -5551,35 +5595,36 @@ namespace
 	std::mutex        g_mawLock;
 	std::string       g_mawText = "Not looked at yet (load a game).";
 	constexpr const char* kMawPlugin = "DeepFit.esp";
-	BGSHeadPart*      g_mawParts[20]{};   // per maw (Argonian, human man, human woman, Khajiit man - 0.6.8): the maw, its teeth, the normal / long / forked tongue
-	bool              g_mawSet[4]{};
-	const char* const kMawNames[4] = { "Argonian", "human", "human (women's)", "Khajiit" };
+	constexpr int     kMawKinds = 5;   // 0.6.9l: + the Khajiit woman (kind 4); Argonian women wear the Argonian maw (kind 0 - their mouths are the same)
+	BGSHeadPart*      g_mawParts[kMawKinds * 5]{};   // per maw (Argonian, human man, human woman, Khajiit man - 0.6.8, Khajiit woman - 0.6.9l): the maw, its teeth, the normal / long / forked tongue
+	bool              g_mawSet[kMawKinds]{};
+	const char* const kMawNames[kMawKinds] = { "Argonian", "human", "human (women's)", "Khajiit", "Khajiit (women's)" };
 	const char* const kTongueNames[7] = { "normal", "long", "forked", "broad", "pointed", "thick", "serpent" };
 	// 0.6.7: the textures (DeepFit.esp's texture sets) - 0.6.8: 6 for the inside of the mouth, 5 for the tongue (its own choice)
 	BGSTextureSet*    g_mawTex[8]{};      // 0.6.8: + dragon (0.6.9: + human)
 	BGSTextureSet*    g_tongueTex[8]{};   // 0.6.8: + ridged, two-tone, dragon
 	bool              g_mawTexSet = false;
 	const char* const kStyleNames[8] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon", "human" };
-	BGSHeadPart*      g_tongueAlt[16]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
-	BGSHeadPart*      g_tongueTip[28]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
-	BGSHeadPart*      g_mawTeethAlt[36]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed - 9 a maw)
+	BGSHeadPart*      g_tongueAlt[kMawKinds * 4]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
+	BGSHeadPart*      g_tongueTip[kMawKinds * 7]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
+	BGSHeadPart*      g_mawTeethAlt[kMawKinds * 9]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed - 9 a maw)
 	const char* const kTeethNames[10] = { "", " (thick teeth)", " (fangs)", " (extra fangs)", " (brutal fangs)", " (shark teeth)", " (serpent fangs)", " (tusks)", " (werewolf teeth)", " (filed teeth)" };
 	constexpr int     kTeethKinds = 10;
-	BGSHeadPart*      g_mawGum[4]{};         // 0.6.9f: each maw's gum (its own part - in the mouth's colour)
+	BGSHeadPart*      g_mawGum[kMawKinds]{};         // 0.6.9f: each maw's gum (its own part - in the mouth's colour)
 	constexpr int     kLooks = 17;
 	BGSTextureSet*    g_teethTex[3 * kLooks]{};   // 0.6.9f: the teeth's looks per teeth texture (human, cat, Argonian) - 0.6.9g: 17 of them
 	const char* const kTeethLooks[kLooks] = { "clean", "dirty", "worn", "gold", "gappy", "ivory", "bone", "pearl", "nicotine", "rotten", "bloodstained", "obsidian", "silver", "jewelled", "tribal", "glowing", "venom" };
 	BGSHeadPart* mawGum(int kind)
 	{
 		auto*& p = g_mawGum[kind];
-		if (!p)
+		if (!p && kind < 4)   // (0.6.9l: the Khajiit woman's gum is in her maw only)
 			if (auto* dh = TESDataHandler::GetSingleton())
 				p = dh->LookupForm<BGSHeadPart>(0x8A9 + kind, kMawPlugin);
 		return p;
 	}
 	BGSTextureSet* teethTex(int kind, int look)   // nullptr: an older DeepFit.esp
 	{
-		const int race = kind == 0 ? 2 : kind == 3 ? 1 : 0;
+		const int race = kind == 0 ? 2 : (kind == 3 || kind == 4) ? 1 : 0;
 		const int lk = std::clamp(look, 0, kLooks - 1), i = race * kLooks + lk;
 		if (!g_teethTex[i])
 			if (auto* dh = TESDataHandler::GetSingleton())
@@ -5622,7 +5667,7 @@ namespace
 		auto*& p = g_mawTeethAlt[kind * 9 + v - 1];
 		if (!p)
 			if (auto* dh = TESDataHandler::GetSingleton())
-				p = dh->LookupForm<BGSHeadPart>(v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);
+				p = dh->LookupForm<BGSHeadPart>(kind == 4 ? 0x910 + v - 1 : v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);   // (0.6.9l: the Khajiit woman's block)
 		return p ? p : g_mawParts[kind * 5 + 1];
 	}
 	bool mawTexFound()
@@ -5646,7 +5691,7 @@ namespace
 		auto*& p = g_tongueAlt[kind * 4 + t - 3];
 		if (!p)
 			if (auto* dh = TESDataHandler::GetSingleton())
-				p = dh->LookupForm<BGSHeadPart>(kind == 3 ? 0x88C + t - 3 : t < 5 ? 0x860 + kind * 2 + t - 3 : 0x866 + kind * 2 + t - 5, kMawPlugin);   // (0.6.8: the Khajiit's four together)
+				p = dh->LookupForm<BGSHeadPart>(kind == 4 ? 0x902 + t : kind == 3 ? 0x88C + t - 3 : t < 5 ? 0x860 + kind * 2 + t - 3 : 0x866 + kind * 2 + t - 5, kMawPlugin);   // (0.6.8: the Khajiit's four together)
 		return p ? p : g_mawParts[kind * 5 + 2];
 	}
 	BGSHeadPart* mawTip(int kind, int t)   // 0.6.8: the tip colour layer for that tongue (nullptr: an older DeepFit.esp)
@@ -5654,7 +5699,7 @@ namespace
 		auto*& p = g_tongueTip[kind * 7 + t];
 		if (!p)
 			if (auto* dh = TESDataHandler::GetSingleton())
-				p = dh->LookupForm<BGSHeadPart>(0x870 + kind * 7 + t, kMawPlugin);
+				p = dh->LookupForm<BGSHeadPart>(kind == 4 ? 0x909 + t : kind == 3 ? 0x885 + t : 0x870 + kind * 7 + t, kMawPlugin);
 		return p;
 	}
 	bool isTip(const BGSHeadPart* hp)
@@ -5696,11 +5741,13 @@ namespace
 			if (auto* dh = TESDataHandler::GetSingleton()) {
 				bool all = true;
 				for (int i = 0; i < 5; ++i)
-					all &= (g_mawParts[kind * 5 + i] = dh->LookupForm<BGSHeadPart>(0x800 + kind * 5 + i, kMawPlugin)) != nullptr;
+					all &= (g_mawParts[kind * 5 + i] = dh->LookupForm<BGSHeadPart>(kind == 4 ? 0x900 + i : 0x800 + kind * 5 + i, kMawPlugin)) != nullptr;   // (0.6.9l: maw, teeth, normal / long / forked tongue at 0x900)
 				g_mawSet[kind] = all;
 			}
 		return g_mawSet[kind];
 	}
+	// 0.6.9l: the maws for men (human, Khajiit), for women (human, Khajiit) and for both (Argonian)
+	bool mawSexOk(int kind, bool male) { return kind == 0 ? true : (kind == 2 || kind == 4) ? !male : male; }
 	// which maw fits his head: his face's mesh (High Poly Head's Argonian man, or its human man - also the elves)
 	int mawKind(TESNPC* base)
 	{
@@ -5720,6 +5767,10 @@ namespace
 			return 2;
 		if (m.find("maleheadkhajiit") != std::string::npos && m.find("female") == std::string::npos)   // 0.6.8: its Khajiit man
 			return 3;
+		if (m.find("femaleheadargonian") != std::string::npos)   // 0.6.9l: its Argonian woman - her mouth is the man's (the Argonian maw)
+			return 0;
+		if (m.find("femaleheadkhajiit") != std::string::npos)   // 0.6.9l: its Khajiit woman - her own maw
+			return 4;
 		return -1;
 	}
 	bool isMawPart(const BGSHeadPart* hp)
@@ -5827,7 +5878,7 @@ namespace
 		auto* base = pc ? pc->GetActorBase() : nullptr;
 		if (!base)
 			return false;
-		for (int k = 0; k < 4; ++k)   // 0.6.8: every maw's other teeth and tongues known (so a part on him from a save is recognised)
+		for (int k = 0; k < kMawKinds; ++k)   // 0.6.8: every maw's other teeth and tongues known (so a part on him from a save is recognised)
 			if (mawFound(k))
 			{
 				for (int v = 1; v < kTeethKinds; ++v)
@@ -5848,7 +5899,7 @@ namespace
 		bool have = false;
 		for (auto* hp : cur)
 			have |= isMawPart(hp);
-		const bool sexOk = kind == 2 ? !male : male;
+		const bool sexOk = mawSexOk(kind, male);
 		const bool want = cfg.mawOn && found && sexOk;
 		std::vector<BGSHeadPart*> next;
 		if (want) {
@@ -5900,7 +5951,7 @@ namespace
 			mawSay(std::format("On: DeepFit's {} maw with the {} tongue{}{}.", kMawNames[kind], kTongueNames[tg], kTeethNames[teethV], tip ? ", a coloured tip" : cfg.tipOn ? " (no tip colour: an older DeepFit.esp)" : ""));
 		} else {
 			if (kind < 0 || !sexOk)
-				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian and Khajiit men and human men and women for now.");
+				mawSay("Not on this character: DeepFit's maws are for High Poly Head's Argonian, Khajiit and human men and women.");
 			else if (!found)
 				mawSay("DeepFit.esp is not in your load order (or is an old one) - switch it on to use DeepFit's maw.");
 			else
@@ -6021,7 +6072,7 @@ namespace
 	void tintMawOn(NiAVObject* root, const std::function<NiColor(int)>& colour, float tipA, BSTextureSet* mawTs = nullptr, BSTextureSet* tongueTs = nullptr, BSTextureSet* teethTs = nullptr,
 		float bright = 1.0f, float wet = -1.0f)   // 0.6.9k: an NPC's own brightness (times the menu's) and wetness
 	{
-		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2] || g_mawSet[3]))
+		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2] || g_mawSet[3] || g_mawSet[4]))
 			return;
 		traverse(faceRoot(root), [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
@@ -6569,7 +6620,7 @@ namespace
 		for (auto* t : g_mawTeethAlt)
 			if (is(t))
 				return true;
-		for (int k = 0; k < 4; ++k)
+		for (int k = 0; k < kMawKinds; ++k)
 			if (is(g_mawParts[k * 5 + 1]))
 				return true;
 		return false;
@@ -6602,6 +6653,8 @@ namespace
 
 	// once a second: NPCs near the player
 	std::atomic<bool> g_npcRedo{ false };   // the per-head choices changed - looked at again at once
+	struct NpcLook { std::uint64_t hash = 0; const NiAVObject* root = nullptr; double tintAt = -1e9; };   // 0.6.9l
+	std::unordered_map<FormID, NpcLook> g_npcLook;
 	void updateNpcMaws()
 	{
 		if (g_npcRedo.exchange(false))
@@ -6628,13 +6681,28 @@ namespace
 				continue;
 			const int  kind = mawKind(face);
 			const bool male = face->GetSex() == SEX::kMale;
-			if (kind < 0 || !mawFound(kind) || (kind == 2 ? male : !male))
+			if (kind < 0 || !mawFound(kind) || !mawSexOk(kind, male))
 				continue;
 			if (on && hasFaceGen(face))
 				continue;
 			const NpcMaw m = npcMawFor(face, kind);
 			const bool   own = on && npcKeepsOwn(face);   // 0.6.9k: "Keep their own mouth"
-			setMawDesc(actor->GetFormID(), on && !own ? mawDescribe(m, kind) : std::string());   // 0.6.9k: SkyrimNet
+			// 0.6.9l: what it looks like - only worked out again when it changes (it was every second for every NPC)
+			std::uint64_t look = 1469598103934665603ull;
+			{
+				auto mixIn = [&](const void* p, std::size_t n) { for (std::size_t q = 0; q < n; ++q) look = (look ^ static_cast<const std::uint8_t*>(p)[q]) * 1099511628211ull; };
+				const int iv[] = { m.tongue, m.teeth, m.mawTex, m.tongueTex, m.look, m.tip ? 1 : 0, kind, on && !own ? 1 : 0 };
+				const float fv[] = { m.tipA, m.bright, m.wet, cfg.mawBright, cfg.mawWet, m.col[0].red, m.col[0].green, m.col[0].blue, m.col[1].red, m.col[1].green, m.col[1].blue,
+					m.col[2].red, m.col[2].green, m.col[2].blue };
+				mixIn(iv, sizeof(iv));
+				mixIn(fv, sizeof(fv));
+			}
+			auto& lk = g_npcLook[actor->GetFormID()];
+			const bool lookChanged = lk.hash != look;
+			if (lookChanged) {
+				setMawDesc(actor->GetFormID(), on && !own ? mawDescribe(m, kind) : std::string());   // 0.6.9k: SkyrimNet
+				lk.hash = look;
+			}
 			if (own) {
 				if (applyNpcMaw(face, kind, nullptr) && resets < 2) {
 					++resets;
@@ -6669,8 +6737,14 @@ namespace
 			}
 			if (on) {
 				g_npcBuilt[actor->GetFormID()] = root;
-				const bool tx = mawTexFound();   // its own textures, on its geometry only
-				tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look), m.bright, m.wet);
+				// 0.6.9l: coloured when its maw or its 3D changed (and every 15 s, in case the game put its own back) - not every
+				// second for every NPC
+				if (lookChanged || lk.root != root || g_clock - lk.tintAt > 15.0) {
+					lk.root = root;
+					lk.tintAt = g_clock;
+					const bool tx = mawTexFound();   // its own textures, on its geometry only
+					tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look), m.bright, m.wet);
+				}
 			}
 		}
 		if (!on && g_npcOrig.empty()) {
@@ -6735,7 +6809,9 @@ namespace
 			return;
 		g_selAt = g_clock;
 		const auto& cfg = Config::get();
-		if (auto* pc = PlayerCharacter::GetSingleton()) {   // 0.6.9k: the player's maw in words (SkyrimNet)
+		static double playerDescAt = -1e9;
+		if (auto* pc = PlayerCharacter::GetSingleton(); pc && g_clock - playerDescAt > 1.0) {   // 0.6.9k: the player's maw in words (SkyrimNet) - 0.6.9l: once a second
+			playerDescAt = g_clock;
 			auto*     pb = pc->GetActorBase();
 			auto*     pf = pb ? pb->GetRootFaceNPC() : nullptr;
 			const int pk = pf ? mawKind(pf) : -1;
@@ -6778,8 +6854,8 @@ namespace
 			}
 			if (!face)
 				s.why = "No face found.";
-			else if (kind < 0 || (kind == 2 ? male : !male))
-				s.why = "His head is not one DeepFit has a maw for (High Poly Head Argonian, human and Khajiit men, human women).";
+			else if (kind < 0 || !mawSexOk(kind, male))
+				s.why = "His head is not one DeepFit has a maw for (High Poly Head Argonian, human and Khajiit men and women).";
 			else if (!mawFound(kind))
 				s.why = "DeepFit's maw for this head is not installed (DeepFit.esp, or its meshes).";
 			else if (hasFaceGen(face))
@@ -7435,6 +7511,7 @@ void DeepFit::OnFrame(float delta)
 			r->gagAt = g_clock;
 			r->gagK = 1.2f;
 			r->gagToldAt = g_clock;
+			playSound("knot", recv, Config::get().soundGag);   // 0.6.9l
 			snSend("DeepFitSN_KnotPop", recv, std::format("{}'s knot pops free of {}'s lips with a wet gasp.", giverName(r->giver), nameOf(recv)), 1.0f);
 		}
 		bellyFor(*r, recv, delta);

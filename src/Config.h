@@ -87,16 +87,16 @@ struct Config
 	bool        npcPresets = false;                    // 0.6.8b: NPCs' colours from the presets (each its own) instead of their skin
 	// 0.6.8: per head (0 Argonian men, 1 human men, 2 human women, 3 Khajiit men), which tongues / mouth textures / tongue textures
 	// NPCs may get (bit n = option n on the Mouth colour page). Humans: no forked or serpent tongue, no reptile mouth, no scaled tongue.
-	int         npcTongues[4] = { 0x7F, 0x3B, 0x3B, 0x7F };
-	int         npcMawTex[4] = { 0x7F, 0xDF, 0xDF, 0x7F };   // (0.6.9: humans may get the human texture)
-	int         npcTongueTex[4] = { 0xFF, 0xEF, 0xEF, 0xFF };
+	int         npcTongues[5] = { 0x7F, 0x3B, 0x3B, 0x7F, 0x7F };   // (0.6.9l: + Khajiit women)
+	int         npcMawTex[5] = { 0x7F, 0xDF, 0xDF, 0x7F, 0x7F };   // (0.6.9: humans may get the human texture)
+	int         npcTongueTex[5] = { 0xFF, 0xEF, 0xEF, 0xFF, 0xFF };
 	bool        tipOn = false;                         // 0.6.8: a second colour towards the tongue's tip
 	float       tipColour[3] = { 0.35f, 0.10f, 0.20f };
 	float       tipStrength = 0.8f;                    //   ... how strong (0-1)
 	float       tipHueShift = 160.0f;                  //   ... from his skin, with "Match my skin"
 	int         mawStyle = 6;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8, the default), 7 human (0.6.9)
 	int         teethLook = 0;                         // 0.6.9f: the teeth's look: 0 clean, 1 slightly dirty, 2 worn, 3 gold caps, 4 gappy (0.6.9g: 5 ivory .. 16 venom)
-	int         npcTeethLooks[4] = { 0x10867, 0x01A7, 0x01A7, 0x04067 };   // 0.6.9g: per head, the teeth looks NPCs may get (bits)
+	int         npcTeethLooks[5] = { 0x10867, 0x01A7, 0x01A7, 0x04067, 0x04067 };   // 0.6.9g: per head, the teeth looks NPCs may get (bits)
 	int         vampTeeth = 0;                         // 0.6.9f: vampires' teeth - a tick per teeth shape (bit 0 as made .. 9 filed); none: as everyone else
 	int         mawTeeth = 0;                          // 0.6.8: 0 as made, 1 thick, 2 fangs
 	float       mawWet = 0.6f;                         // 0.6.7: how wet it looks (its shine), 0-1

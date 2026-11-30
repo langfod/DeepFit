@@ -768,10 +768,13 @@ namespace DeepFit::Menu
 				ImGuiMCP::SameLine();
 				ImGuiMCP::TextDisabled(T("(%d files)"), DeepFit::SoundCount("gasp"));
 			}
-			ch |= Check("Only DeepFit's own swallows and gags", &c.soundOwnOnly);
-			Help("Anatomica plays its own gulp sounds when it makes him swallow. On: DeepFit only sounds the swallows and gags it makes itself (held deep, a fast deep thrust, after he pulls out). Off: every one, Anatomica's too.");
+			if (!fem) {   // 0.6.9l
+				ImGuiMCP::TextDisabled(T("Knot (tied / it pops free): %d files"), DeepFit::SoundCount("knot"));
+			}
+			ch |= Check("Only DeepFit's own swallows", &c.soundOwnOnly);
+			Help("Anatomica plays its own gulp sounds when it makes him swallow. On: DeepFit only sounds the swallows it makes itself (held deep, after he pulls out, after a finish). Off: every one, Anatomica's too. Gags always sound from DeepFit - Anatomica 2.7e and later stays quiet when DeepFit is installed, so there are never two.");
 			if (!fem) {
-				ImGuiMCP::TextWrapped("%s", T("Sound files: WAV or XWM in Data\\Sound\\Fx\\DeepFit\\gulp, \\gag and \\gasp - any number, one picked at random each time. With none for swallows, Anatomica's gulp sounds are used. 0 volume = off."));
+				ImGuiMCP::TextWrapped("%s", T("Sound files: WAV or XWM in Data\\Sound\\Fx\\DeepFit\\gulp, \\gag, \\gasp, \\cough and \\knot - any number, one picked at random each time (the optional DeepFit sound pack fills gag and knot). With none of its own for swallows or gags, Anatomica's are used. 0 volume = off."));
 				if (ImGuiMCP::Button(T("Look for sound files again")))
 					DeepFit::RescanSounds();
 			}
@@ -915,7 +918,7 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false, again = false;
-			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour) - and on NPCs if you want. With High Poly Head: Argonian and Khajiit men, and human men and women (the elves too); other mouths are not changed. It needs DeepFit.esp in your load order."));
+			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour) - and on NPCs if you want. With High Poly Head: Argonian, Khajiit and human men and women (the elves too); other mouths are not changed. It needs DeepFit.esp in your load order."));
 			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
 			if (Check("Use DeepFit's maw", &c.mawOn)) {
@@ -993,7 +996,7 @@ namespace DeepFit::Menu
 			Help("NPCs with High Poly Head faces the game builds in game (no pre-made FaceGen face) get DeepFit's maw too, each its own: a tongue, teeth, sometimes a coloured tip, and colours picked from its skin. The same NPC always gets the same one. NPCs with pre-made faces keep their own mouths. Which tongues and textures each head may get is ticked below.");
 			if (c.npcMaws) {
 				// 0.6.8: per head, the tongues and textures NPCs may get (some don't want forked tongues on humans)
-				static const char* const heads[4] = { "Argonian men", "Human men", "Human women", "Khajiit men" };
+				static const char* const heads[5] = { "Argonians (men and women)", "Human men", "Human women", "Khajiit men", "Khajiit women" };
 				static const char* const tg[7] = { "Normal", "Long", "Forked", "Broad", "Pointed", "Thick", "Serpent" };
 				static const char* const mt[8] = { "Natural", "Ribbed", "Soft", "Pebbled", "Veined", "Reptile", "Dragon", "Human" };
 				static const char* const tt[8] = { "Natural", "Velvet", "Smooth", "Rough", "Scaled", "Ridged", "Two-tone", "Dragon" };
@@ -1013,7 +1016,7 @@ namespace DeepFit::Menu
 					}
 					ImGuiMCP::PopID();
 				};
-				for (int k = 0; k < 4; ++k) {
+				for (int k = 0; k < 5; ++k) {
 					ImGuiMCP::PushID(k);
 					if (ImGuiMCP::CollapsingHeader(T(heads[k]))) {
 						ticks("Tongues NPCs may get", &c.npcTongues[k], tg, 7);
@@ -1231,9 +1234,9 @@ namespace DeepFit::Menu
 				ImGuiMCP::TextWrapped("%s", T(s.why.c_str()));
 				return;
 			}
-			static const char* const heads[4] = { "Argonian man", "Human man", "Human woman", "Khajiit man" };
+			static const char* const heads[5] = { "Argonian", "Human man", "Human woman", "Khajiit man", "Khajiit woman" };
 			static const char* const from[3] = { "picked for it", "its race's default", "chosen by hand" };
-			ImGuiMCP::Text("%s - %s", T(heads[std::clamp(s.kind, 0, 3)]), s.own ? T("keeps its own mouth") : T(from[std::clamp(s.from, 0, 2)]));
+			ImGuiMCP::Text("%s - %s", T(heads[std::clamp(s.kind, 0, 4)]), s.own ? T("keeps its own mouth") : T(from[std::clamp(s.from, 0, 2)]));
 			ImGuiMCP::PushID("selnpc");
 			bool own = s.own;
 			if (ImGuiMCP::Checkbox(T("Keep their own mouth"), &own))

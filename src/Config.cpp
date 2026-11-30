@@ -128,15 +128,17 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "NpcPresets") bl(npcPresets);
 		else if (k == "NpcTongues" || k == "NpcMawTex" || k == "NpcTongueTex") {   // 0.6.8: "a, b, c, d" (one per head)
 			int* dst = k == "NpcTongues" ? npcTongues : k == "NpcMawTex" ? npcMawTex : npcTongueTex;
-			int  m[4];
-			if (std::sscanf(v.c_str(), "%i , %i , %i , %i", &m[0], &m[1], &m[2], &m[3]) == 4)
-				for (int q = 0; q < 4; ++q)
+			int  m[5];
+			const int got = std::sscanf(v.c_str(), "%i , %i , %i , %i , %i", &m[0], &m[1], &m[2], &m[3], &m[4]);   // (0.6.9l: a fifth - Khajiit women; four from older inis)
+			if (got >= 4)
+				for (int q = 0; q < got; ++q)
 					dst[q] = m[q] & 0xFF;
 		}
 		else if (k == "NpcTeethLooks") {   // 0.6.9g: "a, b, c, d" (17 bits each)
-			int m[4];
-			if (std::sscanf(v.c_str(), "%i , %i , %i , %i", &m[0], &m[1], &m[2], &m[3]) == 4)
-				for (int q = 0; q < 4; ++q)
+			int m[5];
+			const int got = std::sscanf(v.c_str(), "%i , %i , %i , %i , %i", &m[0], &m[1], &m[2], &m[3], &m[4]);
+			if (got >= 4)
+				for (int q = 0; q < got; ++q)
 					npcTeethLooks[q] = m[q] & 0x1FFFF;
 		}
 		else if (k == "TipStrength") fl(tipStrength);
@@ -330,7 +332,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 	auto f2 = [](float v) { char b[32]; std::snprintf(b, sizeof(b), "%.2f", v); return std::string(b); };
 	auto b2 = [](bool v) { return std::string(v ? "1" : "0"); };
 	auto c3 = [](const float* c) { char b[64]; std::snprintf(b, sizeof(b), "%.3f, %.3f, %.3f", c[0], c[1], c[2]); return std::string(b); };
-	auto m4 = [](const int* m) { return std::format("{}, {}, {}, {}", m[0], m[1], m[2], m[3]); };
+	auto m4 = [](const int* m) { return std::format("{}, {}, {}, {}, {}", m[0], m[1], m[2], m[3], m[4]); };
 	kv = {
 		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) },
 		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) },
@@ -548,7 +550,7 @@ void Config::resetDefaults()
 	tipOn = keep.tipOn;
 	npcMaws = keep.npcMaws;
 	npcPresets = keep.npcPresets;
-	for (int q = 0; q < 4; ++q) {
+	for (int q = 0; q < 5; ++q) {
 		npcTongues[q] = keep.npcTongues[q];
 		npcMawTex[q] = keep.npcMawTex[q];
 		npcTongueTex[q] = keep.npcTongueTex[q];
