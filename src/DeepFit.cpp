@@ -4343,6 +4343,8 @@ namespace
 			}
 			if (rigid && mx >= 1e-4f) {
 				rigidApply(rp, d, rw);
+				for (auto& q : d)
+					q = q * cfg.beardSolidFollow;   // 0.6.9j: a solid part follows less (all the way, it stood off his lip)
 				mx = 0.0f;
 				for (const auto& q : d)
 					mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
@@ -4413,6 +4415,8 @@ namespace
 				}
 				if (rigid && mx >= 1e-3f) {
 					rigidApply(rp, d, rw);
+					for (auto& q : d)
+						q = q * cfg.beardSolidFollow;
 					mx = 0.0f;
 					for (const auto& q : d)
 						mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
@@ -5572,6 +5576,8 @@ namespace
 			for (auto* hp : cur) {
 				if (isMouthPart(hp)) {
 					restore += (restore.empty() ? "" : ",") + partKey(hp);
+					if (cfg.mawSceneOnly)
+						next.push_back(hp);   // 0.6.9j: kept - shown outside scenes, DeepFit's maw in them
 					continue;
 				}
 				if (!isMawPart(hp))
@@ -5580,6 +5586,25 @@ namespace
 			if (!have && !restore.empty() && restore != cfg.mawRestore) {   // the mouth he had, given back when it is switched off
 				cfg.mawRestore = restore;
 				cfg.save();
+			}
+			// 0.6.9j: only in scenes - his own mouth back on (from the "always" setting it had been taken off) for outside them
+			if (cfg.mawSceneOnly && std::none_of(next.begin(), next.end(), [](BGSHeadPart* hp) { return isMouthPart(hp); })) {
+				std::size_t start = 0;
+				const std::string& keys = cfg.mawRestore;
+				while (start <= keys.size() && !keys.empty()) {
+					auto end = keys.find(',', start);
+					if (auto* hp = partFromKey(keys.substr(start, end == std::string::npos ? std::string::npos : end - start)); hp && isMouthPart(hp))
+						next.push_back(hp);
+					if (end == std::string::npos)
+						break;
+					start = end + 1;
+				}
+				if (std::none_of(next.begin(), next.end(), [](BGSHeadPart* hp) { return isMouthPart(hp); }))
+					if (auto* rc = pc->GetRace(); rc && rc->faceRelatedData[base->GetSex() == SEX::kFemale ? 1 : 0])
+						if (auto* list = rc->faceRelatedData[base->GetSex() == SEX::kFemale ? 1 : 0]->headParts)
+							for (auto* hp : *list)
+								if (isMouthPart(hp))
+									next.push_back(hp);
 			}
 			allowMawRace(pc->GetRace());
 			allowMawRace(base->GetRace());
@@ -5760,7 +5785,11 @@ namespace
 					return;
 			}
 			if (!teeth && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
-				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = colour(tip ? 2 : tongue ? 1 : 0);
+			{
+				const NiColor c = colour(tip ? 2 : tongue ? 1 : 0);
+				const float   k = std::clamp(Config::get().mawBright, 0.2f, 2.0f);   // 0.6.9j: brighter / darker
+				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = NiColor(std::min(c.red * k, 1.0f), std::min(c.green * k, 1.0f), std::min(c.blue * k, 1.0f));
+			}
 			// 0.6.7: how wet it looks - its shine (the teeth a little less)
 			// 0.6.9: wetness 0 is no shine at all on the mouth and tongue (a little was always left - a glare with it off);
 			// the teeth keep a faint enamel sheen
@@ -5878,8 +5907,12 @@ namespace
 			if (!g_npcOrig.contains(face))
 				g_npcOrig[face] = cur;
 			for (auto* hp : cur)
-				if (!isMouthPart(hp) && !isMawPart(hp))
+				if ((!isMouthPart(hp) || Config::get().mawSceneOnly) && !isMawPart(hp))
 					next.push_back(hp);
+			if (Config::get().mawSceneOnly && g_npcOrig[face].size())   // 0.6.9j: his own mouth kept for outside scenes
+				for (auto* hp : g_npcOrig[face])
+					if (isMouthPart(hp) && std::find(next.begin(), next.end(), hp) == next.end())
+						next.push_back(hp);
 			allowMawRace(face->GetRace());
 			next.push_back(g_mawParts[kind * 5]);
 			next.push_back(mawTeeth(kind, m->teeth));
@@ -5954,6 +5987,14 @@ namespace
 				if (cfg.debugLog)
 					logs::info("DeepFit: maw {} NPC {:08X} ({} {} tongue{}{}, {} mouth)", on ? "on" : "off", actor->GetFormID(), kMawNames[kind], kTongueNames[m.tongue], kTeethNames[m.teeth], m.tip ? ", coloured tip" : "", kStyleNames[m.mawTex]);
 				continue;
+			}
+			if (on && cfg.mawSceneOnly) {   // 0.6.9j: his maw only in a scene
+				const int want = inSexScene(actor) ? 1 : 0;
+				auto&     st = g_npcShown[actor->GetFormID()];
+				if (st.first != root || st.second != want) {
+					st = { root, want };
+					showMaw(root, face, want == 1);
+				}
 			}
 			if (on) {
 				g_npcBuilt[actor->GetFormID()] = root;
@@ -6032,6 +6073,66 @@ namespace
 				b.center.x, b.center.y, b.center.z, b.radius, bones, tex);
 		});
 	}
+	// 0.6.9j: "only in scenes" - his own mouth and DeepFit's maw are both on his face; one is shown, the other hidden
+	bool isMawGeom(const char* n)
+	{
+		if (!n)
+			return false;
+		auto is = [&](const BGSHeadPart* hp) { return hp && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
+		for (auto* t : g_mawParts)
+			if (is(t))
+				return true;
+		for (auto* t : g_mawTeethAlt)
+			if (is(t))
+				return true;
+		for (auto* t : g_tongueAlt)
+			if (is(t))
+				return true;
+		for (auto* t : g_tongueTip)
+			if (is(t))
+				return true;
+		for (auto* t : g_mawGum)
+			if (is(t))
+				return true;
+		return false;
+	}
+	bool isMawTeethGeom(const char* n)
+	{
+		auto is = [&](const BGSHeadPart* hp) { return hp && n && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
+		for (auto* t : g_mawTeethAlt)
+			if (is(t))
+				return true;
+		for (int k = 0; k < 4; ++k)
+			if (is(g_mawParts[k * 5 + 1]))
+				return true;
+		return false;
+	}
+	void showMaw(NiAVObject* root, TESNPC* face, bool maw)
+	{
+		if (!root || !face)
+			return;
+		std::vector<std::string> mouth;
+		for (std::int8_t i = 0; face->headParts && i < face->numHeadParts; ++i)
+			if (auto* hp = face->headParts[i]; hp && isMouthPart(hp) && hp->formEditorID.c_str())
+				mouth.emplace_back(hp->formEditorID.c_str());
+		const bool keepTeethHidden = maw && Config::get().teethHide;   // (the scene's "hide teeth" keeps its say over them)
+		traverse(faceRoot(root), [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || !o->name.c_str())
+				return;
+			if (isMawGeom(o->name.c_str())) {
+				if (!(keepTeethHidden && isMawTeethGeom(o->name.c_str())))
+					o->SetAppCulled(!maw);
+			} else
+				for (auto& m : mouth)
+					if (m == o->name.c_str())
+						o->SetAppCulled(maw);
+		});
+	}
+	NiAVObject* g_mawShownRoot = nullptr;
+	int         g_mawShown = -1;   // the player: 1 maw shown, 0 his own mouth, -1 not set
+	std::unordered_map<FormID, std::pair<NiAVObject*, int>> g_npcShown;
+
 	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
 	void updateMaw()
 	{
@@ -6058,6 +6159,18 @@ namespace
 		if (g_clock - g_mawTintAt > 0.5) {
 			g_mawTintAt = g_clock;
 			tintMaw(pc);
+		}
+		{   // 0.6.9j: only in scenes - DeepFit's maw in an OStim / SexLab scene, his own mouth outside it (shown / hidden as it changes)
+			const auto& cfg = Config::get();
+			if (cfg.mawOn && cfg.mawSceneOnly) {
+				const int want = inSexScene(pc) ? 1 : 0;
+				if (want != g_mawShown || root != g_mawShownRoot) {
+					g_mawShown = want;
+					g_mawShownRoot = root;
+					showMaw(root, pc->GetActorBase(), want == 1);
+				}
+			} else
+				g_mawShown = -1;
 		}
 		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt && gameSettled()) {
 			g_mawRegenAt = -1;

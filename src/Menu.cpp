@@ -799,6 +799,8 @@ namespace DeepFit::Menu
 			Help("The lips are mostly pushed by DeepFit's bones, not its morphs: with this the beard over each lip bone moves with it as well, so the moustache and chin beard stay on the lips instead of sinking into them. Takes effect from the next game start.");
 			ch |= Slider("How much they follow", &c.beardStrength, 0.0f, 1.5f, "x%.2f");
 			Help("1 = exactly as the face under it moves. Lower if a beard looks stretched, higher if it lags behind the lips. Takes effect from the next game start.");
+			ch |= Slider("Solid parts follow", &c.beardSolidFollow, 0.0f, 1.5f, "x%.2f");   // 0.6.9j
+			Help("Horns, tusks, hooks, spikes and studs worn as facial hair move as one piece, turning with the face under their root. This is how far they follow it: lower if they stand off his lip when his mouth opens, 0 = they stay where they are. Takes effect from the next game start.");
 			ch |= Slider("Follow within", &c.beardReach, 0.5f, 8.0f, "%.1f units of the face");
 			Help("Beard this close to the face follows it fully; further out it follows less, and not at all past twice this. Raise it for long beards that should swing down with the jaw, lower it if hair far from the mouth moves. Takes effect from the next game start.");
 			Section("Your beard");
@@ -881,6 +883,17 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("On: your mouth (the game's own, or DegenMaw) is swapped for DeepFit's maw - a full mouth inside, its teeth and a tongue you choose - and your face is built again. Off: your own mouth is given back. Switch it off and save before you remove DeepFit.esp.");
+			// 0.6.9j
+			{
+				const char* when[] = { T("Always"), T("Only in scenes") };
+				int         w = c.mawSceneOnly ? 1 : 0;
+				if (ImGuiMCP::Combo(T("When"), &w, when, 2)) {
+					c.mawSceneOnly = w == 1;
+					ch = true;
+					again = true;
+				}
+				Help("Always: DeepFit's maw and its teeth are his mouth all the time (talking too). Only in scenes: his own mouth (the game's, or none if his head has none) outside OStim / SexLab scenes, DeepFit's maw and teeth in them - both are on his face, one shown and the other hidden, so nothing is built again when a scene starts. For his own mouth all the time, switch \"Use DeepFit's maw\" off. NPCs with DeepFit's maw follow the same setting.");
+			}
 			const char* tongues[] = { T("Normal"), T("Long"), T("Forked"), T("Broad"), T("Pointed"), T("Thick"), T("Serpent") };
 			if (ImGuiMCP::Combo(T("Tongue"), &c.mawTongue, tongues, 7)) {
 				ch = true;
@@ -933,6 +946,8 @@ namespace DeepFit::Menu
 				Help("Vampires (you, and NPCs with maws) only ever get the teeth ticked here, whatever is chosen above or picked for an NPC: your own choice if it is ticked, otherwise the first ticked; each NPC vampire one of those ticked. Nothing ticked: vampires get teeth as everyone else.");
 			}
 			ch |= Slider("Wetness", &c.mawWet, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Brightness", &c.mawBright, 0.2f, 2.0f, "x%.2f");   // 0.6.9j
+			Help("How bright the inside of the mouth and the tongue are (their colour times this): lower for a darker, less pink mouth. NPCs' maws too.");
 			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. 0 is no shine at all (the teeth keep a faint sheen). Shows at once.");
 			ch |= Check("NPCs get maws too", &c.npcMaws);
 			Help("NPCs with High Poly Head faces the game builds in game (no pre-made FaceGen face) get DeepFit's maw too, each its own: a tongue, teeth, sometimes a coloured tip, and colours picked from its skin. The same NPC always gets the same one. NPCs with pre-made faces keep their own mouths. Which tongues and textures each head may get is ticked below.");

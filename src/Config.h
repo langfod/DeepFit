@@ -76,6 +76,9 @@ struct Config
 	float shapeKnob = 0.7f;        // 0.4.0: a segmented schlong's knobs (units)
 	// 0.6.5: DeepFit's own Argonian maw (DeepFit.esp) on the player, its tongue and colours
 	bool        mawOn = true;
+	bool        mawSceneOnly = false;                  // 0.6.9j: DeepFit's maw only in an OStim / SexLab scene - his own mouth outside it
+	float       mawBright = 1.0f;                      // 0.6.9j: how bright the inside of the mouth and the tongue are (their colour x this)
+	float       beardSolidFollow = 0.7f;               // 0.6.9j: how far a solid part (horn, hook...) in the beard slot follows the face under it
 	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked, 3 broad, 4 pointed (0.6.8), 5 thick, 6 serpent (0.6.8)
 	int         mawTongueTex = 7;                      // 0.6.8: the tongue's own texture: 0 natural, 1 velvet, 2 smooth, 3 rough, 4 scaled, 5 ridged, 6 two-tone, 7 dragon (0.6.8, the default)
 	float       mawColour[3] = { 0.77f, 0.34f, 0.35f };   // the inside of the mouth (0.6.8: the dragon's, the default)

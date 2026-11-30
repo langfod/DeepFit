@@ -155,7 +155,10 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "FaceEyes") fl(faceEyes);
 		else if (k == "FaceBrows") fl(faceBrows);
 		else if (k == "FaceGag") fl(faceGag);
-		if (k == "OwnFluids") bl(ownFluids);   // 0.6.9i
+		if (k == "MawSceneOnly") bl(mawSceneOnly);   // 0.6.9j
+		else if (k == "MawBrightness") { fl(mawBright); mawBright = std::clamp(mawBright, 0.2f, 2.0f); }
+		else if (k == "BeardSolidFollow") { fl(beardSolidFollow); beardSolidFollow = std::clamp(beardSolidFollow, 0.0f, 1.5f); }
+		else if (k == "OwnFluids") bl(ownFluids);   // 0.6.9i
 		else if (k == "Drool") bl(drool);   // 0.6.9g
 		else if (k == "DroolAmount") { fl(droolAmount); droolAmount = std::clamp(droolAmount, 0.0f, 5.0f); }
 		else if (k == "DroolLength") { fl(droolLength); droolLength = std::clamp(droolLength, 1.0f, 30.0f); }
@@ -329,7 +332,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "GuessRigs", b2(guessRigs) }, { "AnyMeshAtLips", b2(anyMeshAtLips) },
 		{ "TeethMove", std::to_string(teethMove) }, { "TeethHide", b2(teethHide) }, { "TeethDown", f2(teethDown) }, { "TeethBack", f2(teethBack) }, { "TeethParts", teethParts },
 		{ "FaceReact", b2(faceReact) }, { "FaceEyes", f2(faceEyes) }, { "FaceBrows", f2(faceBrows) }, { "FaceGag", f2(faceGag) },
-		{ "OwnFluids", b2(ownFluids) }, { "Drool", b2(drool) }, { "DroolAmount", f2(droolAmount) }, { "DroolLength", f2(droolLength) }, { "PullOutStrand", b2(pullStrand) },
+		{ "MawSceneOnly", b2(mawSceneOnly) }, { "MawBrightness", f2(mawBright) }, { "BeardSolidFollow", f2(beardSolidFollow) }, { "OwnFluids", b2(ownFluids) }, { "Drool", b2(drool) }, { "DroolAmount", f2(droolAmount) }, { "DroolLength", f2(droolLength) }, { "PullOutStrand", b2(pullStrand) },
 		{ "FinishInMouth", b2(finishOn) }, { "FinishSpill", f2(finishSpill) }, { "FinishGulps", b2(finishGulps) }, { "FinishStrands", b2(finishStrands) }, { "FinishStrandLife", f2(finishStrandLife) },
 		{ "FinishSpitChance", f2(finishSpitChance) }, { "FinishShowChance", f2(finishShowChance) }, { "FinishShowHold", f2(finishShowHold) }, { "FinishChoke", f2(finishChoke) },
 		{ "FinishNose", b2(finishNose) }, { "FinishPuff", f2(finishPuff) }, { "FinishParted", b2(finishParted) }, { "FinishChest", b2(finishChest) }, { "FinishRope", b2(finishRope) },
