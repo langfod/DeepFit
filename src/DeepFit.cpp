@@ -5940,6 +5940,66 @@ namespace
 			RE::free(old);
 		return true;
 	}
+	// 0.6.9j: "only in scenes" - his own mouth and DeepFit's maw are both on his face; one is shown, the other hidden
+	bool isMawGeom(const char* n)
+	{
+		if (!n)
+			return false;
+		auto is = [&](const BGSHeadPart* hp) { return hp && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
+		for (auto* t : g_mawParts)
+			if (is(t))
+				return true;
+		for (auto* t : g_mawTeethAlt)
+			if (is(t))
+				return true;
+		for (auto* t : g_tongueAlt)
+			if (is(t))
+				return true;
+		for (auto* t : g_tongueTip)
+			if (is(t))
+				return true;
+		for (auto* t : g_mawGum)
+			if (is(t))
+				return true;
+		return false;
+	}
+	bool isMawTeethGeom(const char* n)
+	{
+		auto is = [&](const BGSHeadPart* hp) { return hp && n && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
+		for (auto* t : g_mawTeethAlt)
+			if (is(t))
+				return true;
+		for (int k = 0; k < 4; ++k)
+			if (is(g_mawParts[k * 5 + 1]))
+				return true;
+		return false;
+	}
+	void showMaw(NiAVObject* root, TESNPC* face, bool maw)
+	{
+		if (!root || !face)
+			return;
+		std::vector<std::string> mouth;
+		for (std::int8_t i = 0; face->headParts && i < face->numHeadParts; ++i)
+			if (auto* hp = face->headParts[i]; hp && isMouthPart(hp) && hp->formEditorID.c_str())
+				mouth.emplace_back(hp->formEditorID.c_str());
+		const bool keepTeethHidden = maw && Config::get().teethHide;   // (the scene's "hide teeth" keeps its say over them)
+		traverse(faceRoot(root), [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || !o->name.c_str())
+				return;
+			if (isMawGeom(o->name.c_str())) {
+				if (!(keepTeethHidden && isMawTeethGeom(o->name.c_str())))
+					o->SetAppCulled(!maw);
+			} else
+				for (auto& m : mouth)
+					if (m == o->name.c_str())
+						o->SetAppCulled(maw);
+		});
+	}
+	NiAVObject* g_mawShownRoot = nullptr;
+	int         g_mawShown = -1;   // the player: 1 maw shown, 0 his own mouth, -1 not set
+	std::unordered_map<FormID, std::pair<NiAVObject*, int>> g_npcShown;
+
 	// once a second: NPCs near the player
 	std::atomic<bool> g_npcRedo{ false };   // the per-head choices changed - looked at again at once
 	void updateNpcMaws()
@@ -6073,66 +6133,6 @@ namespace
 				b.center.x, b.center.y, b.center.z, b.radius, bones, tex);
 		});
 	}
-	// 0.6.9j: "only in scenes" - his own mouth and DeepFit's maw are both on his face; one is shown, the other hidden
-	bool isMawGeom(const char* n)
-	{
-		if (!n)
-			return false;
-		auto is = [&](const BGSHeadPart* hp) { return hp && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
-		for (auto* t : g_mawParts)
-			if (is(t))
-				return true;
-		for (auto* t : g_mawTeethAlt)
-			if (is(t))
-				return true;
-		for (auto* t : g_tongueAlt)
-			if (is(t))
-				return true;
-		for (auto* t : g_tongueTip)
-			if (is(t))
-				return true;
-		for (auto* t : g_mawGum)
-			if (is(t))
-				return true;
-		return false;
-	}
-	bool isMawTeethGeom(const char* n)
-	{
-		auto is = [&](const BGSHeadPart* hp) { return hp && n && hp->formEditorID.c_str() && std::strcmp(n, hp->formEditorID.c_str()) == 0; };
-		for (auto* t : g_mawTeethAlt)
-			if (is(t))
-				return true;
-		for (int k = 0; k < 4; ++k)
-			if (is(g_mawParts[k * 5 + 1]))
-				return true;
-		return false;
-	}
-	void showMaw(NiAVObject* root, TESNPC* face, bool maw)
-	{
-		if (!root || !face)
-			return;
-		std::vector<std::string> mouth;
-		for (std::int8_t i = 0; face->headParts && i < face->numHeadParts; ++i)
-			if (auto* hp = face->headParts[i]; hp && isMouthPart(hp) && hp->formEditorID.c_str())
-				mouth.emplace_back(hp->formEditorID.c_str());
-		const bool keepTeethHidden = maw && Config::get().teethHide;   // (the scene's "hide teeth" keeps its say over them)
-		traverse(faceRoot(root), [&](NiAVObject* o) {
-			auto* g = o ? o->AsGeometry() : nullptr;
-			if (!g || !o->name.c_str())
-				return;
-			if (isMawGeom(o->name.c_str())) {
-				if (!(keepTeethHidden && isMawTeethGeom(o->name.c_str())))
-					o->SetAppCulled(!maw);
-			} else
-				for (auto& m : mouth)
-					if (m == o->name.c_str())
-						o->SetAppCulled(maw);
-		});
-	}
-	NiAVObject* g_mawShownRoot = nullptr;
-	int         g_mawShown = -1;   // the player: 1 maw shown, 0 his own mouth, -1 not set
-	std::unordered_map<FormID, std::pair<NiAVObject*, int>> g_npcShown;
-
 	// every frame: looked at again when the menu changed something or his 3D was built again; coloured twice a second
 	void updateMaw()
 	{
