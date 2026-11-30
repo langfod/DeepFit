@@ -2367,8 +2367,8 @@ namespace
 		static OSFaceStrandFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSFaceStrandFn>(REX::W32::GetProcAddress(m, "OStrands_FaceStrand"));
+			if (auto m = GetModuleHandle(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSFaceStrandFn>(SKSE::WinAPI::GetProcAddress(m, "OStrands_FaceStrand"));
 			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
 		}
 		return fn;
@@ -2388,8 +2388,8 @@ namespace
 		static OSEmitFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSEmitFn>(REX::W32::GetProcAddress(m, "OStrands_Emit"));
+			if (auto m = GetModuleHandle(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSEmitFn>(SKSE::WinAPI::GetProcAddress(m, "OStrands_Emit"));
 		}
 		return fn;
 	}
@@ -2401,8 +2401,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_CumColour"));
+			if (auto m = GetModuleHandle(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(SKSE::WinAPI::GetProcAddress(m, "Anatomica_CumColour"));
 		}
 		rgb[0] = 0.925f;
 		rgb[1] = 0.914f;
@@ -2421,8 +2421,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_OralExpK"));
+			if (auto m = GetModuleHandle(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(SKSE::WinAPI::GetProcAddress(m, "Anatomica_OralExpK"));
 		}
 		const float k = (fn && a) ? fn(a) : 0.6f;
 		return std::isfinite(k) ? std::clamp(k, 0.1f, 1.0f) : 0.6f;
