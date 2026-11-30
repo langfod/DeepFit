@@ -675,6 +675,56 @@ namespace DeepFit::Menu
 				ch |= Slider("Brows lift with depth", &c.faceBrows, 0.0f, 1.0f, "%.2f");
 				ch |= Slider("Clench in a gag", &c.faceGag, 0.0f, 1.0f, "%.2f");
 			}
+			// 0.6.9g: drool through OStrands - one setting for every head, shown with the men's (main) set only
+			if (&c == &Config::get()) {
+				Section("Drool (OStrands)");
+				if (!DeepFit::OStrandsFound())
+					ImGuiMCP::TextDisabled("%s", T("Needs OStrands 0.8.0.9e or newer (the build from the Anatomica installer)."));
+				ch |= Check("Drool while he sucks", &c.drool);
+				Help("Strands of drool hang from the corners of his mouth (now and then the middle of his lower lip): more the deeper it goes, a burst when he gags. They stay on his face a while, then drip off. One setting for every head.");
+				if (c.drool) {
+					ch |= Slider("How much drool", &c.droolAmount, 0.0f, 3.0f, "%.2f");
+					ch |= Slider("Drool length", &c.droolLength, 1.0f, 20.0f, "%.1f units");
+				}
+				ch |= Check("A strand on his lip when it comes out", &c.pullStrand);
+				Help("When the shaft leaves his mouth a strand is left hanging from his lower lip (and one from a corner after a deep, wide one).");
+				// 0.6.9h
+				Section("Finish in his mouth (OStrands)");
+				ch |= Check("Finish in his mouth", &c.finishOn);
+				Help("When the man whose shaft is in his mouth comes (OStim's orgasm event), DeepFit shows it: deep in his throat it goes down with a run of gulps and little comes back; in his mouth some wells out of the corners and runs down his chin while the shaft is still in, and dribbles from his lower lip for a while after. The strand on his lip at pull-out is then his cum, in its colour (Anatomica's, when installed). Other mods can send DeepFit_Finish (sender = him, number = loads).");
+				if (c.finishOn) {
+					ch |= Slider("How much spills", &c.finishSpill, 0.0f, 3.0f, "%.2f");
+					ch |= Check("He swallows it", &c.finishGulps);
+					ch |= Check("Strings of it inside his mouth", &c.finishStrands);
+					Help("Once the shaft is out and his mouth is open, strings of cum hang inside it, from his upper lip and palate down towards his tongue.");
+					if (c.finishStrands)
+						ch |= Slider("They hang for", &c.finishStrandLife, 2.0f, 60.0f, "%.0f s");
+					// 0.6.9i
+					ch |= Slider("Chance he spits it out", &c.finishSpitChance, 0.0f, 1.0f, "%.2f");
+					Help("Not deep: instead of swallowing he opens his mouth once the shaft is out and it pours over his lower lip in one stream.");
+					ch |= Slider("Chance he shows it first", &c.finishShowChance, 0.0f, 1.0f, "%.2f");
+					Help("Not deep: once the shaft is out he holds his mouth open with it on his tongue and strings between his lips, swallows, and opens again - empty.");
+					ch |= Slider("He shows it for", &c.finishShowHold, 0.5f, 10.0f, "%.1f s");
+					ch |= Slider("How likely he chokes", &c.finishChoke, 0.0f, 2.0f, "%.2f");
+					Help("Deep: he may choke on it - a gag and a cough, some sprays out of his mouth. More likely with a big load, when he is new to it (Anatomica's oral experience) and when he is already full from the last few.");
+					ch |= Check("Out of his nose too", &c.finishNose);
+					Help("A choke on a big load, or a very big load deep in his throat, comes out of his nose as well.");
+					ch |= Slider("Cheeks puff out", &c.finishPuff, 0.0f, 2.0f, "%.2f units");
+					Help("A mouthful (not deep) puffs his cheeks out; they go down as he swallows or spits it out.");
+					ch |= Check("Lips stay parted after", &c.finishParted);
+					ch |= Check("It runs down his chin onto his chest", &c.finishChest);
+					ch |= Check("A string from his lip to the tip", &c.finishRope);
+					Help("As the shaft comes away a string of drops stretches from his lower lip to the tip, sags and breaks (drool, or cum after a finish).");
+					ch |= Check("Out early: the rest lands on his face", &c.finishFacePulse);
+					Help("The finish comes in 3 to 6 pulses. If the shaft comes out before they are done, the rest land on his lips, chin and tongue.");
+					ch |= Check("A beast gives more", &c.finishBySize);
+					Help("A werewolf, werebear or Vampire Lord gives two and a half times a man's load, other creatures twice: more pulses, more spills, a bigger swallow.");
+					ch |= Check("Practice shows", &c.finishPractice);
+					Help("With Anatomica: a man practised at it (its oral experience) spills less and chokes less than one new to it. Each finish also fills him: the next few soon after spill more and choke him more easily.");
+					ch |= Check("His eyes squeeze shut", &c.finishEyes);
+					Help("After a deep finish his eyes squeeze shut, then he blinks them open (with \"His face reacts\" on).");
+				}
+			}
 			return ch;
 		}
 

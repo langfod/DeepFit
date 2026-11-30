@@ -222,6 +222,29 @@ namespace
 		bool                  wasIn = false, recoverGulped = true;
 		double                leftAt = -1e9, extAt = -1e9;   // when it left his mouth; Anatomica's last gag / gulp
 		float                 leftJaw = 0.0f, holdT = 0.0f;
+		double                droolAt = -1e9, strandAt = -1e9, droolGagAt = -1e9;   // 0.6.9g: OStrands drool / the strand on pull-out
+		float                 droolT = 0.0f;
+		// 0.6.9h: a finish in his mouth (OStim's orgasm event for the man in it, or DeepFit_Finish from another mod)
+		FormID                giver = 0;            // whose shaft is in his mouth (last seen)
+		double                giverAt = -1e9;
+		double                finishAt = -1e9, spillAt = -1e9, dribbleAt = -1e9, gulpNextAt = -1e9, lastDrool = -1e9;
+		float                 finishLoads = 1.0f;
+		bool                  finishDeep = false, finishStrands = true;
+		int                   gulpsLeft = 0;
+		float                 cumRgb[3] = { 0.925f, 0.914f, 0.871f };
+		// 0.6.9i: the finish's pulses, how it goes (spat out, shown, choked on), how full he is, what his face does
+		int                   pulsesLeft = 0;
+		double                pulseNextAt = -1e9, chokeAt = -1e9, coughAt = -1e9, coughSounded = -1e9, outDuringFinish = -1e9;
+		float                 pulseK = 0.0f;         // each pulse's share of the load
+		bool                  spit = false, show = false, choke = false, showGulped = false, choked = false;
+		float                 fullness = 0.0f;       // loads in him lately (goes down over a few minutes)
+		float                 expK = 0.6f;           // 1 new to it .. 0.15 practised (Anatomica)
+		float                 puff = 0.0f, puffWant = 0.0f;   // cheeks full (units out)
+		float                 jawExtra = 0.0f;       // the jaw held open after (spitting, showing it, lips parted) - morph units
+		float                 gulpScale = 1.0f;      // a big load: a bigger, slower swallow
+		NiPoint3              tipPos{};              // the shaft's point nearest his lips (its tip once it is out)
+		bool                  tipOk = false;
+		std::uint32_t         ropeId = 0;
 		float                 raceK = 1.0f;          // 0.4.0: the partner's race strength
 		float                 faceBase[8] = {}, faceSent[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 		bool                  faceOn = false;
@@ -471,6 +494,11 @@ namespace
 	std::atomic<bool>                    g_capture{ false };   // 0.3.1: the menu waits for the Mega mouth key
 	int                                  g_mods = 0;           // Shift 1 / Ctrl 2 / Alt 4 held now
 	std::unordered_map<FormID, Receiver> g_receivers;
+	bool g_anatomica = false;   // AnatomicaMenu.dll is installed
+	// 0.6.9g: each fitted mouth's frame this frame, for other plugins (DeepFit_MouthFrame may be called from any thread)
+	struct MouthFrame { NiPoint3 c, f, u; double at = -1e9; };
+	std::mutex                           g_mouthFrameLock;
+	std::unordered_map<FormID, MouthFrame> g_mouthFrames;
 	std::mt19937                         g_rng{ std::random_device{}() };   // 0.4.4 (extra push, sounds)
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
@@ -1818,8 +1846,10 @@ namespace
 				}
 			} else if (spec.kind == Kind::Cheek) {
 				// 0.4.0: a shaft pushed to his side of the mouth (at the cheek's depth) bulges that cheek out
-				if (cfg.cheekGain <= 0.0f)
+				if (cfg.cheekGain <= 0.0f) {
+					target[i] = r.puff;
 					continue;
+				}
 				const float sgn = r.dir(i).x < 0.0f ? -1.0f : 1.0f;
 				float sMax = 0.0f;
 				for (auto& p : hs) {
@@ -1828,6 +1858,7 @@ namespace
 					sMax = std::max(sMax, p.x * sgn - cfg.cheekInner);
 				}
 				target[i] = std::clamp(sMax * cfg.cheekGain, 0.0f, cfg.cheekMax);
+				target[i] = std::max(target[i], r.puff);   // 0.6.9i: his mouth full - both cheeks out
 			} else if (spec.kind == Kind::Throat) {
 				if (!cfg.throatEnabled)
 					continue;
@@ -2030,9 +2061,12 @@ namespace
 		const float k = 1.0f - std::exp(-delta * Config::get().smoothSpeed);
 		for (int i = 0; i < r.nspecs(); ++i) {
 			auto& b = r.bones[i];
-			if (!b.valid || (b.cur == 0.0f && r.drag == 0.0f))
+			if (!b.valid || (b.cur == 0.0f && r.drag == 0.0f && !(r.specs[i].kind == Kind::Cheek && r.puff > 0.0f)))
 				continue;
-			b.cur *= (1.0f - k);
+			if (r.specs[i].kind == Kind::Cheek)   // 0.6.9i: his mouth full after a finish - the cheeks stay out
+				b.cur += (r.puff - b.cur) * k;
+			else
+				b.cur *= (1.0f - k);
 			if (std::fabs(b.cur) < 1e-4f)
 				b.cur = 0.0f;
 			if (std::fabs(r.drag) < 1e-4f)
@@ -2056,6 +2090,7 @@ namespace
 	std::atomic<int> g_megaOverride{ -1 };
 	std::atomic<int> g_mouthOverride{ -1 };
 
+	void startFinish(Receiver& r, float loads);   // 0.6.9h (below)
 	class ModEvents : public BSTEventSink<SKSE::ModCallbackEvent>
 	{
 	public:
@@ -2089,6 +2124,18 @@ namespace
 						r.shapeAt = g_clock;
 						r.shapeFromAnatomica = true;
 					}
+				}
+			} else if (name == "ostim_actor_orgasm" || name == "ostim_orgasm" || name == "DeepFit_Finish") {
+				// 0.6.9h: a finish. OStim's: sender = the man who comes - a finish in the mouth of whoever has his shaft in it
+				// (or had it a moment ago). DeepFit_Finish (another mod): sender = the one it is in, numArg = loads
+				auto* who = a_event->sender ? a_event->sender->As<Actor>() : nullptr;
+				if (who && name == "DeepFit_Finish") {
+					if (auto it = g_receivers.find(who->GetFormID()); it != g_receivers.end())
+						startFinish(it->second, a_event->numArg > 0.0f ? a_event->numArg : 1.0f);
+				} else if (who && Config::get().finishOn) {
+					for (auto& [id, r] : g_receivers)
+						if (r.giver == who->GetFormID() && g_clock - r.giverAt < 2.0 && (r.full || g_clock - r.leftAt < 1.0))
+							startFinish(r, 1.0f);
 				}
 			} else if (name == "DeepFit_Mouth") {
 				g_mouthOverride = v;
@@ -2198,6 +2245,18 @@ namespace
 			if (g_clock - r.gagAt < 0.5 && (own(r.gagAt) || !cfg.soundOwnOnly))
 				playSound("gag", a, cfg.soundGag);
 		}
+		if (r.coughAt > r.coughSounded && g_clock >= r.coughAt) {   // 0.6.9i: a cough (Sound\Fx\DeepFit\cough, else a gag sound)
+			r.coughSounded = r.coughAt;
+			if (g_clock - r.coughAt < 0.5)
+			{
+				bool none;
+				{
+					std::lock_guard lk(g_soundLock);
+					none = lookSounds("cough").files.empty();
+				}
+				playSound(none ? "gag" : "cough", a, cfg.soundGag);
+			}
+		}
 		if (r.leftAt > r.gaspSounded) {
 			r.gaspSounded = r.leftAt;
 			if (g_clock - r.leftAt < 0.5)
@@ -2298,6 +2357,354 @@ namespace
 		}
 	}
 
+	// 0.6.9g: OStrands (the build from the Anatomica installer) draws strands hanging from a point of his face: drool from
+	// the corners of his mouth while he is sucking (more the deeper it goes, a burst with a gag) and a strand left on his
+	// lower lip when the shaft comes out. Placed at his lip bones as DeepFit has moved them (the real edge of the open mouth)
+	using OSFaceStrandFn = bool (*)(Actor*, const float*, float, float, float, const float*);
+	OSFaceStrandFn osFaceStrand()
+	{
+		static bool           tried = false;
+		static OSFaceStrandFn fn = nullptr;
+		if (!tried) {
+			tried = true;
+			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSFaceStrandFn>(REX::W32::GetProcAddress(m, "OStrands_FaceStrand"));
+			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
+		}
+		return fn;
+	}
+	NiPoint3 lipAt(const Receiver& r, std::initializer_list<int> tryIdx)
+	{
+		for (int i : tryIdx)
+			if (i >= 0 && i < kMaxSpecs && r.bones[i].valid && r.bones[i].node)
+				return r.bones[i].node->world.translate;
+		return r.mouthC;
+	}
+	// 0.6.9h: OStrands' particles (they run down the skin and drip) - for a spill out of his mouth
+	using OSEmitFn = bool (*)(Actor*, std::uint32_t, const float*, const float*, int, const float*);
+	OSEmitFn osEmit()
+	{
+		static bool     tried = false;
+		static OSEmitFn fn = nullptr;
+		if (!tried) {
+			tried = true;
+			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSEmitFn>(REX::W32::GetProcAddress(m, "OStrands_Emit"));
+		}
+		return fn;
+	}
+	// the giver's cum colour as Anatomica has it (its export for OStrands), else OStrands' own off-white
+	void cumColourOf(FormID giver, float rgb[3])
+	{
+		using Fn = bool (*)(Actor*, float*);
+		static bool tried = false;
+		static Fn   fn = nullptr;
+		if (!tried) {
+			tried = true;
+			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_CumColour"));
+		}
+		rgb[0] = 0.925f;
+		rgb[1] = 0.914f;
+		rgb[2] = 0.871f;
+		auto* a = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
+		float c[3];
+		if (fn && a && fn(a, c))
+			for (int k = 0; k < 3; ++k)
+				rgb[k] = std::isfinite(c[k]) ? std::clamp(c[k], 0.0f, 1.0f) : rgb[k];
+	}
+	// 0.6.9i: how practised he is (Anatomica's oral experience; 0.6 without it)
+	float oralExpK(Actor* a)
+	{
+		using Fn = float (*)(Actor*);
+		static bool tried = false;
+		static Fn   fn = nullptr;
+		if (!tried) {
+			tried = true;
+			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_OralExpK"));
+		}
+		const float k = (fn && a) ? fn(a) : 0.6f;
+		return std::isfinite(k) ? std::clamp(k, 0.1f, 1.0f) : 0.6f;
+	}
+	// 0.6.9i: a beast gives more - a werewolf / werebear / Vampire Lord 2.5 times a man's load, other creatures twice
+	float giverLoad(FormID giver)
+	{
+		auto* a = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
+		auto* race = a ? a->GetRace() : nullptr;
+		if (!race)
+			return 1.0f;
+		std::string ed = race->GetFormEditorID() ? race->GetFormEditorID() : "";
+		for (auto& c : ed)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (ed.find("werewolf") != std::string::npos || ed.find("werebear") != std::string::npos || ed.find("vampirelord") != std::string::npos)
+			return 2.5f;
+		if (race->HasKeywordString("ActorTypeCreature") || race->HasKeywordString("ActorTypeAnimal"))
+			return 2.0f;
+		return 1.0f;
+	}
+	// a finish starts (from the event handler: on the game thread; the frame work does the rest)
+	void startFinish(Receiver& r, float loads)
+	{
+		const auto& cfg = Config::get();
+		if (!cfg.finishOn)
+			return;
+		if (g_clock - r.finishAt < 3.0) {   // the same finish told twice (OStim and Anatomica): only the amount
+			r.finishLoads = std::max(r.finishLoads, std::clamp(loads, 0.2f, 8.0f));
+			return;
+		}
+		auto uni = [](float a, float b) { return std::uniform_real_distribution<float>(a, b)(g_rng); };
+		auto act = r.actor.get();
+		const float before = r.fullness;
+		r.finishAt = g_clock;
+		r.finishLoads = std::clamp(loads * (cfg.finishBySize ? giverLoad(r.giver) : 1.0f), 0.2f, 8.0f);
+		r.fullness += r.finishLoads;
+		r.expK = cfg.finishPractice ? oralExpK(act.get()) : 0.6f;
+		r.finishDeep = r.full && r.depthK > 0.6f;
+		r.finishStrands = true;
+		r.spillAt = r.dribbleAt = -1e9;
+		r.outDuringFinish = -1e9;
+		r.showGulped = r.choked = false;
+		cumColourOf(r.giver, r.cumRgb);
+		// in pulses: 3 to 6, a bigger load more of them
+		r.pulsesLeft = std::clamp(3 + static_cast<int>(uni(0.0f, 2.0f) + r.finishLoads), 3, 6);
+		r.pulseK = r.finishLoads / static_cast<float>(r.pulsesLeft);
+		r.pulseNextAt = g_clock;
+		r.gulpScale = std::clamp(0.8f + 0.35f * r.finishLoads, 1.0f, 2.5f);
+		// how it goes: spat out (not deep), shown first, or choked on (deep and too much: more so new to it or already full)
+		r.spit = !r.finishDeep && uni(0.0f, 1.0f) < cfg.finishSpitChance;
+		r.show = !r.spit && !r.finishDeep && uni(0.0f, 1.0f) < cfg.finishShowChance;
+		const float chokeK = cfg.finishChoke * r.expK * (0.4f + 0.3f * r.finishLoads + 0.35f * before);
+		r.choke = r.finishDeep && uni(0.0f, 1.0f) < chokeK;
+		r.chokeAt = r.choke ? g_clock + uni(0.6f, 1.2f) : -1e9;
+		r.gulpsLeft = 0;
+		if (cfg.finishGulps && !r.spit && !g_anatomica) {   // with Anatomica its own gulps come (DeepFit_Gulp)
+			r.gulpsLeft = std::clamp(static_cast<int>(std::lround(r.finishLoads * (r.finishDeep ? 3.0f : 1.5f))), 1, 6);
+			r.gulpNextAt = g_clock + (r.finishDeep ? 0.5 : (r.show ? 6.0 : 1.8));
+		}
+		if (cfg.debugLog)
+			logs::info("DeepFit: a finish in his mouth ({:.1f} loads in {} pulses, {}{}{}{}; full {:.1f}, practice {:.2f})", r.finishLoads, r.pulsesLeft,
+				r.finishDeep ? "deep - down his throat" : "in his mouth", r.spit ? ", spat out" : "", r.show ? ", shown first" : "", r.choke ? ", he chokes" : "",
+				r.fullness, r.expK);
+	}
+	void finishFor(Receiver& r, Actor* act, float delta)
+	{
+		const auto& cfg = Config::get();
+		if (delta <= 0.0f)
+			return;
+		r.fullness = std::max(0.0f, r.fullness - delta / 180.0f);   // a load every three minutes goes down
+		const double t = g_clock - r.finishAt;
+		const double tl = g_clock - r.leftAt;   // since the shaft came out
+		const bool   outAfter = r.leftAt > r.finishAt;   // it came out after the finish began
+		// eased: the cheeks, the jaw held open after
+		{
+			float want = 0.0f;
+			if (t >= 0.0 && t < 30.0 && !r.finishDeep && cfg.finishPuff > 0.0f) {
+				const float held = (r.show && outAfter && tl < cfg.finishShowHold) || (r.pulsesLeft > 0) ? 1.0f : 0.0f;
+				want = cfg.finishPuff * std::min(1.0f, 0.4f + 0.3f * r.finishLoads) * std::max(held, std::clamp(1.0f - static_cast<float>(t - 3.0) / 3.0f, 0.0f, 1.0f));
+				if (r.spit && outAfter)
+					want *= std::clamp(1.0f - static_cast<float>(tl) / 1.5f, 0.0f, 1.0f);
+			}
+			r.puff += (want - r.puff) * (1.0f - std::exp(-delta * (want > r.puff ? 8.0f : 2.0f)));
+			float jaw = 0.0f;
+			if (t >= 0.0 && t < 40.0 && outAfter && cfg.finishOn) {
+				if (r.spit && tl < 2.2)
+					jaw = 45.0f;   // open, it pours out
+				else if (r.show && tl < cfg.finishShowHold)
+					jaw = 40.0f;   // shown on his tongue
+				else if (r.show && tl > cfg.finishShowHold + 0.8 && tl < cfg.finishShowHold + 2.0)
+					jaw = 35.0f;   // swallowed - and open again, empty
+				else if (cfg.finishParted && t < 25.0)
+					jaw = 7.0f;    // his lips stay parted a while
+			}
+			r.jawExtra += (jaw - r.jawExtra) * (1.0f - std::exp(-delta * 4.0f));
+			r.gulpScale = (t >= 0.0 && t < 40.0) ? r.gulpScale : 1.0f;
+		}
+		if (t < 0.0 || t > 40.0 || !act)
+			return;
+		// shown: he swallows when the show is over
+		if (r.show && outAfter && !r.showGulped && tl > cfg.finishShowHold) {
+			r.showGulped = true;
+			r.gulpAt = g_clock;
+		}
+		// the gulps (DeepFit's swallow down his throat)
+		if (r.gulpsLeft > 0 && g_clock >= r.gulpNextAt && !(r.show && outAfter && tl < cfg.finishShowHold)) {
+			r.gulpAt = g_clock;
+			--r.gulpsLeft;
+			r.gulpNextAt = g_clock + 0.9 + std::uniform_real_distribution<float>(0.0f, 0.4f)(g_rng);
+		}
+		auto* strand = osFaceStrand();
+		auto* emit = osEmit();
+		auto  uni = [](float a, float b) { return std::uniform_real_distribution<float>(a, b)(g_rng); };
+		const float* rgb = r.cumRgb;
+		// how much comes back out: deep less, practised less, already full more
+		const float spill = cfg.finishSpill * (r.finishDeep ? 0.25f : 1.0f) * (0.4f + 0.6f * r.expK) * (1.0f + 0.4f * std::clamp(r.fullness - r.finishLoads, 0.0f, 3.0f));
+		auto put = [&](const NiPoint3& p, const NiPoint3& v, int n) {
+			if (!emit || n <= 0)
+				return;
+			const float pp[3] = { p.x, p.y, p.z }, vv[3] = { v.x, v.y, v.z };
+			emit(act, 0, pp, vv, std::min(n, 40), rgb);
+		};
+		auto hang = [&](const NiPoint3& p, float scale, float life, float length) {
+			if (!strand)
+				return;
+			const float pp[3] = { p.x, p.y, p.z };
+			strand(act, pp, scale, life, length, rgb);
+		};
+		const NiPoint3 lowLip = lipAt(r, { kBottomCenter });
+		const NiPoint3 chin = lowLip - r.fz * 1.6f + r.fy * 0.5f;
+		// the pulses
+		if (r.pulsesLeft > 0 && g_clock >= r.pulseNextAt) {
+			--r.pulsesLeft;
+			r.pulseNextAt = g_clock + uni(0.5f, 0.8f);
+			if (r.full) {
+				// in his mouth: a little wells out of a corner with each pulse
+				const float k = spill * r.pulseK;
+				if (k > 0.02f) {
+					const bool     left = uni(0.0f, 1.0f) < 0.5f;
+					const NiPoint3 c = lipAt(r, { left ? 6 : 7, left ? 16 : 17, kBottomCenter }) + r.fy * 0.2f;
+					put(c, r.fy * uni(3.0f, 8.0f) + r.fx * (left ? -1.0f : 1.0f) * uni(1.0f, 4.0f) - r.fz * uni(2.0f, 6.0f), static_cast<int>(std::lround(8.0f * k)) + 1);
+					if (uni(0.0f, 1.0f) < 0.6f)
+						hang(c, uni(0.45f, 0.75f), uni(20.0f, 40.0f), cfg.droolLength * uni(0.8f, 1.5f));
+				}
+			} else if (cfg.finishFacePulse && r.tipOk) {
+				// out of his mouth before it was done: the pulse lands on his lips, chin and tongue
+				if (r.outDuringFinish < 0.0)
+					r.outDuringFinish = g_clock;
+				const NiPoint3 aim = lowLip + r.fz * uni(-1.2f, 0.6f) + r.fx * uni(-0.8f, 0.8f) - r.fy * 0.3f;
+				NiPoint3       dir = aim - r.tipPos;
+				const float    l = len(dir);
+				if (l > 0.05f)
+					put(r.tipPos, dir * (uni(2.5f, 3.5f) / l) * 10.0f + r.fz * 1.5f, static_cast<int>(std::lround(14.0f * r.pulseK)) + 3);
+			}
+		}
+		// he chokes: a gag and a cough, some sprays out of his mouth, and with a big one out of his nose
+		if (r.choke && !r.choked && g_clock >= r.chokeAt) {
+			r.choked = true;
+			r.gagAt = g_clock;
+			r.gagK = 1.5f;
+			r.coughAt = g_clock + 0.15;
+			const NiPoint3 m = (lipAt(r, { kUpperCenter }) + lowLip) * 0.5f + r.fy * 0.3f;
+			for (int i = 0; i < 3; ++i)
+				put(m, r.fy * uni(25.0f, 45.0f) + r.fx * uni(-8.0f, 8.0f) + r.fz * uni(-4.0f, 6.0f), static_cast<int>(std::lround(6.0f * r.finishLoads)) + 2);
+			if (cfg.finishNose && r.finishLoads >= 1.0f) {
+				const NiPoint3 nose = lipAt(r, { 8, kUpperCenter }) + r.fz * 0.6f + r.fy * 0.4f;
+				for (int sd = -1; sd <= 1; sd += 2) {
+					put(nose + r.fx * (0.35f * static_cast<float>(sd)), r.fy * uni(6.0f, 12.0f) - r.fz * 3.0f, static_cast<int>(std::lround(3.0f * r.finishLoads)) + 1);
+					hang(nose + r.fx * (0.35f * static_cast<float>(sd)), uni(0.35f, 0.55f), uni(20.0f, 40.0f), cfg.droolLength * uni(0.6f, 1.0f));
+				}
+			}
+		}
+		// a very big load, deep: some comes out of his nose even without choking
+		if (cfg.finishNose && r.finishDeep && !r.choke && r.finishLoads >= 2.5f && t > 1.5 && t < 1.5 + delta * 1.5) {
+			const NiPoint3 nose = lipAt(r, { 8, kUpperCenter }) + r.fz * 0.6f + r.fy * 0.4f;
+			for (int sd = -1; sd <= 1; sd += 2)
+				hang(nose + r.fx * (0.35f * static_cast<float>(sd)), uni(0.3f, 0.5f), uni(20.0f, 35.0f), cfg.droolLength * uni(0.5f, 0.9f));
+		}
+		// spat out: it pours over his lower lip in one stream
+		if (r.spit && outAfter && tl > 0.3 && tl < 1.8 && g_clock - r.spillAt > 0.08) {
+			r.spillAt = g_clock;
+			if (!r.ropeId)
+				r.ropeId = 0x5D000000u + (static_cast<std::uint32_t>(g_clock * 10.0) & 0xFFFFFu);
+			const float pp[3] = { lowLip.x + r.fy.x * 0.3f, lowLip.y + r.fy.y * 0.3f, lowLip.z + r.fy.z * 0.3f };
+			const NiPoint3 v = r.fy * uni(4.0f, 7.0f) - r.fz * uni(2.0f, 4.0f);
+			const float    vv[3] = { v.x, v.y, v.z };
+			if (emit)
+				emit(act, r.ropeId, pp, vv, std::clamp(static_cast<int>(std::lround(3.0f * r.finishLoads)), 2, 12), rgb);
+		}
+		if (!(r.spit && outAfter && tl < 1.8))
+			r.ropeId = 0;
+		// after: a dribble from his lower lip now and then (it runs down his chin onto his chest), for a while
+		if (spill > 0.0f && !r.full && !r.spit && t < 6.0 + 10.0 * std::min(spill * r.finishLoads, 2.0f) && g_clock - r.dribbleAt > 2.5 / std::max(spill * r.finishLoads, 0.3f) &&
+			!(r.show && outAfter && tl < cfg.finishShowHold)) {
+			r.dribbleAt = g_clock;
+			const NiPoint3 p = lowLip + r.fy * 0.25f - r.fz * 0.1f + r.fx * uni(-0.5f, 0.5f);
+			hang(p, uni(0.4f, 0.7f), uni(15.0f, 30.0f), cfg.droolLength * uni(0.8f, 1.4f));
+			if (cfg.finishChest)
+				put(chin + r.fx * uni(-0.4f, 0.4f), r.fy * 1.0f - r.fz * 2.0f, 3);   // runs down his chin and neck onto his chest
+		}
+		// strings inside his mouth: once the shaft is out and his mouth is open, from the inside of his upper lip / palate
+		// down towards his tongue (as long as his mouth stays open)
+		if (strand && cfg.finishStrands && r.finishStrands && !r.full && !r.spit && t < 15.0 && r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid &&
+			r.bones[kUpperCenter].node && r.bones[kBottomCenter].node) {
+			const NiPoint3 up = r.bones[kUpperCenter].node->world.translate, lo = r.bones[kBottomCenter].node->world.translate;
+			const float    gap = len(up - lo);
+			if (gap > 0.8f) {   // open enough to see in
+				r.finishStrands = false;
+				const int n = std::clamp(static_cast<int>(std::lround(2.0f + 2.0f * std::min(r.finishLoads, 2.0f))), 2, 6);
+				const float life = r.show ? cfg.finishShowHold + 1.0f : cfg.finishStrandLife;
+				for (int i = 0; i < n; ++i) {
+					const float    x = (static_cast<float>(i) + 0.5f) / static_cast<float>(n) * 2.0f - 1.0f;   // across his mouth
+					const NiPoint3 p = up - r.fy * uni(0.4f, 1.2f) - r.fz * 0.15f + r.fx * (x * gap * 0.35f);
+					hang(p, uni(0.2f, 0.4f), life * uni(0.8f, 1.2f), gap * uni(0.8f, 1.05f));
+				}
+			}
+		}
+	}
+	void droolFor(Receiver& r, Actor* act, float delta)
+	{
+		const auto& cfg = Config::get();
+		if (!act || (!cfg.drool && !cfg.pullStrand) || delta <= 0.0f)
+			return;
+		auto* fn = osFaceStrand();
+		if (!fn)
+			return;
+		float saliva[3] = { 0.86f, 0.89f, 0.93f };
+		if (act->IsPlayerRef()) {   // 0.6.9h: his teeth's look tints it (venom: green-yellow, bloodstained: pink)
+			if (cfg.teethLook == 16) { saliva[0] = 0.78f; saliva[1] = 0.9f; saliva[2] = 0.55f; }
+			else if (cfg.teethLook == 10) { saliva[0] = 0.93f; saliva[1] = 0.72f; saliva[2] = 0.72f; }
+		}
+		const float mega = DeepFit::MegaMouthNow() ? 1.5f : 1.0f;   // 0.6.9h: stretched wide, messier
+		auto uni = [](float a, float b) { return std::uniform_real_distribution<float>(a, b)(g_rng); };
+		// a little out from the lip, so it hangs on the skin and not inside the mouth
+		auto out = [&](NiPoint3 p) { return p + r.fy * 0.25f - r.fz * 0.1f; };
+		if (cfg.drool && r.full) {
+			r.droolT += delta * cfg.droolAmount * mega * (0.04f + 0.22f * r.depthK);   // strands a second
+			if (r.gagAt > r.droolGagAt && g_clock - r.gagAt < 0.5) {   // a gag: a burst
+				r.droolGagAt = r.gagAt;
+				r.droolT += 1.0f + cfg.droolAmount;
+			}
+			while (r.droolT >= 1.0f) {
+				r.droolT -= 1.0f;
+				if (g_clock - r.droolAt < 0.6)
+					continue;
+				r.droolAt = g_clock;
+				const float  pick = uni(0.0f, 1.0f);
+				// the corners mostly (where it runs out round the shaft), now and then the middle of his lower lip
+				const NiPoint3 p = pick < 0.42f ? lipAt(r, { 6, 16, 4, kBottomCenter }) : pick < 0.84f ? lipAt(r, { 7, 17, 5, kBottomCenter }) : lipAt(r, { kBottomCenter });
+				const float  q[3] = { out(p).x, out(p).y, out(p).z };
+				fn(act, q, uni(0.3f, 0.55f), uni(18.0f, 35.0f), cfg.droolLength * mega * uni(0.5f, 1.2f) * (0.7f + 0.6f * r.depthK), saliva);
+			}
+		} else
+			r.droolT = 0.0f;
+		// the shaft has just come out: a strand on his lower lip (and one at a corner after a deep one)
+		if (cfg.pullStrand && r.leftAt > r.strandAt && g_clock - r.leftAt < 0.4) {
+			r.strandAt = r.leftAt;
+			const NiPoint3 p = out(lipAt(r, { kBottomCenter }));
+			const float    q[3] = { p.x, p.y, p.z };
+			const bool   cum = g_clock - r.finishAt < 20.0;   // 0.6.9h: after a finish the strand is his cum
+			const float* col = cum ? r.cumRgb : saliva;
+			fn(act, q, cum ? 0.8f : 0.6f, 30.0f, cfg.droolLength * (cum ? 1.8f : 1.4f), col);
+			// 0.6.9i: a string from his lip to the tip as it comes away - a rope of drops (one stream) that sags and breaks
+			if (auto* em = osEmit(); em && cfg.finishRope && r.tipOk && len(r.tipPos - p) > 0.3f && len(r.tipPos - p) < 12.0f) {
+				static std::uint32_t next = 0;
+				const std::uint32_t  id = 0x5E000000u + (++next & 0xFFFFFu);
+				const int            n = 7;
+				const float          zero[3] = { 0.0f, 0.0f, 0.0f };
+				for (int i = 0; i <= n; ++i) {
+					const NiPoint3 at = p + (r.tipPos - p) * (static_cast<float>(i) / static_cast<float>(n));
+					const float    pp[3] = { at.x, at.y, at.z };
+					em(act, id, pp, zero, 2, col);
+				}
+			}
+			if (r.leftJaw > 40.0f) {
+				const NiPoint3 c = out(lipAt(r, { uni(0.0f, 1.0f) < 0.5f ? 6 : 7, 16, kBottomCenter }));
+				const float    q2[3] = { c.x, c.y, c.z };
+				fn(act, q2, 0.45f, 25.0f, cfg.droolLength, col);
+			}
+		}
+	}
+
 	// 0.2.0: hand the mouth morphs to MFEE (its Papyrus function, on the game thread we run on) and the teeth modifier
 	// to the face; only when a value has really changed, at most 20 times a second
 	void sendMouth(Receiver& r, float delta)
@@ -2330,7 +2737,14 @@ namespace
 				const float ease = 1.0f - std::exp(-delta * 2.0f);
 				r.faceEyesCur += (std::clamp(cfg.faceEyes * r.depthK, 0.0f, 1.0f) - r.faceEyesCur) * ease;
 				r.faceBrowsCur += (std::clamp(cfg.faceBrows * r.depthK, 0.0f, 1.0f) - r.faceBrowsCur) * ease;
-				const float  eyes = std::clamp(r.faceEyesCur + cfg.faceGag * gag, 0.0f, 1.0f);
+				float        eyes = std::clamp(r.faceEyesCur + cfg.faceGag * gag, 0.0f, 1.0f);
+				// 0.6.9i: after a deep finish his eyes squeeze shut, then he blinks them open
+				if (const double tf = g_clock - r.finishAt; Config::get().finishEyes && r.finishDeep && tf >= 0.0 && tf < 3.5) {
+					if (tf < 1.3)
+						eyes = 1.0f;
+					else
+						eyes = std::max(eyes, std::sin(static_cast<float>(tf - 1.3) * 13.0f) > 0.2f ? 0.9f : 0.15f);
+				}
 				fw.want[0] = fw.want[1] = eyes;                                                       // blink left / right
 				fw.want[4] = fw.want[5] = std::clamp(cfg.faceGag * gag * 0.8f, 0.0f, 1.0f);           // brows in
 				fw.want[6] = fw.want[7] = std::clamp(r.faceBrowsCur * (1.0f - gag), 0.0f, 1.0f);   // brows up
@@ -2347,11 +2761,13 @@ namespace
 		// 0.4.0: a swallow running down his throat, and a gag (the jaw drops a little, the throat tightens)
 		float extra[kMorphs] = {};
 		const double tg = g_clock - r.gulpAt, tk = g_clock - r.gagAt;
-		if (cfg.gulpSize > 0.0f && tg >= 0.0 && tg < cfg.gulpTime) {
-			const float pos = static_cast<float>(tg / cfg.gulpTime) * (kBands + 2) - 1.0f;
+		const float gTime = cfg.gulpTime * std::sqrt(r.gulpScale);   // 0.6.9i: a big load - a bigger, slower swallow
+		if (cfg.gulpSize > 0.0f && tg >= 0.0 && tg < gTime) {
+			const float pos = static_cast<float>(tg / gTime) * (kBands + 2) - 1.0f;
 			for (int k = 0; k < kBands; ++k)
-				extra[kBand0 + k] += 100.0f * cfg.gulpSize * std::exp(-std::pow((k - pos) / 1.1f, 2.0f));
+				extra[kBand0 + k] += 100.0f * cfg.gulpSize * r.gulpScale * std::exp(-std::pow((k - pos) / (1.1f * std::sqrt(r.gulpScale)), 2.0f));
 		}
+		extra[0] += r.jawExtra;   // 0.6.9i: held open after a finish (spitting it out, showing it, lips parted)
 		if (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) {
 			const float env = std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * r.gagK;
 			extra[0] += cfg.gagJaw * env;
@@ -3720,6 +4136,16 @@ namespace
 			for (int k = 0; k < 2; ++k)
 				if (tris[t + k] < static_cast<std::uint32_t>(nv) && tris[t + k + 1] < static_cast<std::uint32_t>(nv))
 					up[root(static_cast<int>(tris[t + k]))] = root(static_cast<int>(tris[t + k + 1]));
+		// a seam (a UV or smoothing split) leaves two vertices at one place: both are one piece (split, each side of the seam
+		// moved on its own and the horn folded there)
+		std::unordered_map<std::uint64_t, int> at;
+		for (int i = 0; i < nv; ++i) {
+			auto q = [](float v) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::lround(v * 200.0f)) & 0x1FFFFF); };
+			const std::uint64_t key = q(rest[i].x) | (q(rest[i].y) << 21) | (q(rest[i].z) << 42);
+			const auto [it, fresh] = at.try_emplace(key, i);
+			if (!fresh)
+				up[root(i)] = root(it->second);
+		}
 		std::unordered_map<int, int> id;
 		rp.comp.resize(nv);
 		for (int i = 0; i < nv; ++i) {
@@ -4545,7 +4971,6 @@ namespace
 	// compatibility files, menu choices, More Nasty Critters - is fuller, and when it is there it tells DeepFit instead).
 	// In order: a keyword on his schlong (DeepFit_Shape_<kind> or Anatomica_Shape_<kind>), the schlong's name (a worn
 	// one, or TNG's add-on he has), then his race. Kinds: 3 flared, 4 knotted, 5 tentacle, 6 ridged, 7 segmented, 0 plain.
-	bool g_anatomica = false;   // AnatomicaMenu.dll is installed
 
 	bool hasW(const std::string& n, std::initializer_list<const char*> ws)
 	{
@@ -5955,6 +6380,26 @@ void DeepFit::OnFrame(float delta)
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
 		soundsFor(*r, recv);   // 0.4.4
+		if (!shaft.empty()) {   // 0.6.9i: the shaft's point nearest his lips (its tip once it is out)
+			float best = 1e9f;
+			for (auto& q : shaft)
+				if (const float d = len(q - r->mouthC); d < best) {
+					best = d;
+					r->tipPos = q;
+				}
+			r->tipOk = best < 30.0f;
+		} else
+			r->tipOk = false;
+		if (main && r->full) {   // 0.6.9h: whose shaft is in his mouth (for a finish)
+			r->giver = main->GetFormID();
+			r->giverAt = g_clock;
+		}
+		droolFor(*r, recv, delta);   // 0.6.9g
+		finishFor(*r, recv, delta);   // 0.6.9h
+		if (r->bones[kUpperCenter].valid && r->bones[kBottomCenter].valid && r->bones[kUpperCenter].node && r->bones[kBottomCenter].node) {
+			std::lock_guard lk(g_mouthFrameLock);
+			g_mouthFrames[recv->GetFormID()] = MouthFrame{ (r->bones[kUpperCenter].node->world.translate + r->bones[kBottomCenter].node->world.translate) * 0.5f, r->fy, r->fz, g_clock };
+		}
 		updateTeeth(*r, recv, delta);
 		hideTeeth(*r, recv, delta);
 		rigMouth(*r, recv, delta);   // 0.5.4
@@ -6119,5 +6564,48 @@ void DeepFit::OnGameLoad(bool a_starting)
 	} else {
 		g_loadedAt = g_clock;
 		g_mawRoot = nullptr;   // his face looked at again once the game runs
+	}
+}
+
+// 0.6.9g: for other plugins (Anatomica): where his mouth is this frame - the middle of his lips as DeepFit has moved them,
+// and his face's forward and up. false = DeepFit is not fitting his mouth (no SMP Head lips found on him)
+bool DeepFit::MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up)
+{
+	if (!a_actor || !a_centre)
+		return false;
+	MouthFrame m;
+	{
+		std::lock_guard lk(g_mouthFrameLock);
+		auto it = g_mouthFrames.find(a_actor->GetFormID());
+		if (it == g_mouthFrames.end())
+			return false;
+		m = it->second;
+	}
+	if (g_clock - m.at > 2.0)
+		return false;   // not fitted lately (out of range, unloaded)
+	a_centre[0] = m.c.x;
+	a_centre[1] = m.c.y;
+	a_centre[2] = m.c.z;
+	if (a_forward) {
+		a_forward[0] = m.f.x;
+		a_forward[1] = m.f.y;
+		a_forward[2] = m.f.z;
+	}
+	if (a_up) {
+		a_up[0] = m.u.x;
+		a_up[1] = m.u.y;
+		a_up[2] = m.u.z;
+	}
+	return true;
+}
+bool DeepFit::OStrandsFound() { return osFaceStrand() != nullptr; }
+
+extern "C"
+{
+	__declspec(dllexport) int DeepFit_ApiVersion() { return 1; }
+	// (game thread) the middle of his lips and his face's forward / up, world space; float[3] each, forward / up may be null
+	__declspec(dllexport) bool DeepFit_MouthFrame(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up)
+	{
+		return DeepFit::MouthFrameOf(a_actor, a_centre, a_forward, a_up);
 	}
 }

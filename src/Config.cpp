@@ -155,6 +155,28 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "FaceEyes") fl(faceEyes);
 		else if (k == "FaceBrows") fl(faceBrows);
 		else if (k == "FaceGag") fl(faceGag);
+		if (k == "Drool") bl(drool);   // 0.6.9g
+		else if (k == "DroolAmount") { fl(droolAmount); droolAmount = std::clamp(droolAmount, 0.0f, 5.0f); }
+		else if (k == "DroolLength") { fl(droolLength); droolLength = std::clamp(droolLength, 1.0f, 30.0f); }
+		else if (k == "PullOutStrand") bl(pullStrand);
+		else if (k == "FinishInMouth") bl(finishOn);
+		else if (k == "FinishSpill") { fl(finishSpill); finishSpill = std::clamp(finishSpill, 0.0f, 5.0f); }
+		else if (k == "FinishGulps") bl(finishGulps);
+		else if (k == "FinishStrands") bl(finishStrands);
+		else if (k == "FinishStrandLife") { fl(finishStrandLife); finishStrandLife = std::clamp(finishStrandLife, 2.0f, 60.0f); }
+		if (k == "FinishSpitChance") { fl(finishSpitChance); finishSpitChance = std::clamp(finishSpitChance, 0.0f, 1.0f); }   // 0.6.9i
+		else if (k == "FinishShowChance") { fl(finishShowChance); finishShowChance = std::clamp(finishShowChance, 0.0f, 1.0f); }
+		else if (k == "FinishShowHold") { fl(finishShowHold); finishShowHold = std::clamp(finishShowHold, 0.5f, 10.0f); }
+		else if (k == "FinishChoke") { fl(finishChoke); finishChoke = std::clamp(finishChoke, 0.0f, 2.0f); }
+		else if (k == "FinishNose") bl(finishNose);
+		else if (k == "FinishPuff") { fl(finishPuff); finishPuff = std::clamp(finishPuff, 0.0f, 2.0f); }
+		else if (k == "FinishParted") bl(finishParted);
+		else if (k == "FinishChest") bl(finishChest);
+		else if (k == "FinishRope") bl(finishRope);
+		else if (k == "FinishFacePulse") bl(finishFacePulse);
+		else if (k == "FinishBySize") bl(finishBySize);
+		else if (k == "FinishPractice") bl(finishPractice);
+		else if (k == "FinishEyes") bl(finishEyes);
 		// (0.5.3: split into shorter chains - MSVC stops at 128 else-ifs in a row: "blocks nested too deeply")
 		if (k == "LipDrag") fl(lipDrag);
 		else if (k == "LipDragSpeed") fl(lipDragSpeed);
@@ -306,6 +328,11 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "GuessRigs", b2(guessRigs) }, { "AnyMeshAtLips", b2(anyMeshAtLips) },
 		{ "TeethMove", std::to_string(teethMove) }, { "TeethHide", b2(teethHide) }, { "TeethDown", f2(teethDown) }, { "TeethBack", f2(teethBack) }, { "TeethParts", teethParts },
 		{ "FaceReact", b2(faceReact) }, { "FaceEyes", f2(faceEyes) }, { "FaceBrows", f2(faceBrows) }, { "FaceGag", f2(faceGag) },
+		{ "Drool", b2(drool) }, { "DroolAmount", f2(droolAmount) }, { "DroolLength", f2(droolLength) }, { "PullOutStrand", b2(pullStrand) },
+		{ "FinishInMouth", b2(finishOn) }, { "FinishSpill", f2(finishSpill) }, { "FinishGulps", b2(finishGulps) }, { "FinishStrands", b2(finishStrands) }, { "FinishStrandLife", f2(finishStrandLife) },
+		{ "FinishSpitChance", f2(finishSpitChance) }, { "FinishShowChance", f2(finishShowChance) }, { "FinishShowHold", f2(finishShowHold) }, { "FinishChoke", f2(finishChoke) },
+		{ "FinishNose", b2(finishNose) }, { "FinishPuff", f2(finishPuff) }, { "FinishParted", b2(finishParted) }, { "FinishChest", b2(finishChest) }, { "FinishRope", b2(finishRope) },
+		{ "FinishFacePulse", b2(finishFacePulse) }, { "FinishBySize", b2(finishBySize) }, { "FinishPractice", b2(finishPractice) }, { "FinishEyes", b2(finishEyes) },
 		{ "LipDrag", f2(lipDrag) }, { "LipDragSpeed", f2(lipDragSpeed) },
 		{ "RecoverHold", f2(recoverHold) }, { "RecoverOpen", f2(recoverOpen) }, { "RecoverGulp", b2(recoverGulp) },
 		{ "AutoGagGulp", b2(autoGagGulp) }, { "AutoDeep", f2(autoDeep) }, { "AutoGagSpeed", f2(autoGagSpeed) },

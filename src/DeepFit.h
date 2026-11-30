@@ -29,6 +29,8 @@ namespace DeepFit
 	};
 	TngSizes GetTngSizes();
 	int      SoundCount(const char* a_kind);
+	bool     MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up);   // 0.6.9g: for Anatomica (DeepFit_MouthFrame)
+	bool     OStrandsFound();   // 0.6.9g: OStrands with face strands (drool)
 	bool     AnatomicaFound();   // 0.4.4   // 0.4.4: sound files found for gulp / gag / gasp
 	void     RescanSounds();
 	void     AskTng();          // asks TNG again (on the game's thread, next frame)

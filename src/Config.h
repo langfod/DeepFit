@@ -123,6 +123,28 @@ struct Config
 	float faceEyes = 0.5f;
 	float faceBrows = 0.4f;
 	float faceGag = 0.8f;
+	bool  drool = true;            // 0.6.9g: OStrands draws drool from the corners of his mouth while he sucks
+	float droolAmount = 1.0f;      //         how much (1 = about one strand every few seconds when deep)
+	float droolLength = 6.0f;      //         how long a strand stretches (units)
+	bool  pullStrand = true;       //         a strand left on his lower lip when the shaft comes out
+	bool  finishOn = true;         // 0.6.9h: a finish in his mouth (OStim's orgasm event): spill, gulps, strands
+	float finishSpill = 1.0f;      //         how much wells out of the corners and dribbles from his lip (0 = he keeps it all)
+	bool  finishGulps = true;      //         he swallows it (DeepFit's gulps down his throat)
+	bool  finishStrands = true;    //         strings of it inside his open mouth once the shaft is out
+	float finishStrandLife = 12.0f;   //      how long they hang (seconds)
+	float finishSpitChance = 0.2f;    // 0.6.9i: the chance he spits it out (over his lower lip) instead of swallowing
+	float finishShowChance = 0.4f;    //         the chance he shows it first (mouth open, on his tongue), then swallows
+	float finishShowHold = 2.5f;      //         how long he shows it (seconds)
+	float finishChoke = 0.5f;         //         how likely he chokes on a deep one (more new to it, a big load, already full)
+	bool  finishNose = true;          //         a choke or a very big deep one comes out of his nose too
+	float finishPuff = 0.6f;          //         his cheeks puff out with a mouthful (units)
+	bool  finishParted = true;        //         his lips stay parted a while after
+	bool  finishChest = true;         //         what dribbles runs down his chin onto his chest
+	bool  finishRope = true;          //         a string from his lip to the tip as it comes away
+	bool  finishFacePulse = true;     //         out before it is done: the rest lands on his lips, chin and tongue
+	bool  finishBySize = true;        //         a beast gives more (werewolf 2.5x, other creatures 2x)
+	bool  finishPractice = true;      //         practised (Anatomica's oral experience) spills and chokes less
+	bool  finishEyes = true;          //         after a deep one his eyes squeeze shut, then blink open
 	float lipDrag = 0.35f;         // 0.4.0: lips roll out as he pulls back, tuck in as he pushes in (units)
 	float lipDragSpeed = 20.0f;    // stroke speed (units a second) for the full drag
 	float recoverHold = 1.0f;      // 0.4.0: after he pulls out the mouth stays open this long (s) ...
