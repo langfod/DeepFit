@@ -3687,6 +3687,137 @@ namespace
 		vm->DispatchStaticCall("MuFacialExpressionExtended", "RegisterNewMorphData", MakeFunctionArguments(BSFixedString(base.c_str()), BSFixedString(ext.c_str())), cb);
 	}
 
+	// 0.6.9g: a horn, tusk, hook or spike worn in the beard slot is solid: bent by the face under it, it warped (a jaw
+	// hook folded in a scene). Each separate piece of such a part moves as one - turned and moved as the face under it
+	// moves on the whole (a best fit over its vertices, weighted by how near the face each one is) - not bent vertex by vertex
+	bool rigidPart(const BGSHeadPart* hp)
+	{
+		if (!hp)
+			return false;
+		std::string n = std::string(hp->GetModel() ? hp->GetModel() : "") + "|" + (hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "") + "|" + (hp->GetFullName() ? hp->GetFullName() : "");
+		for (auto& c : n)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		for (const char* w : { "horn", "tusk", "hook", "spike", "spine", "stud", "fang", "mandible", "antler", "piercing" })
+			if (n.find(w) != std::string::npos)
+				return true;
+		return false;
+	}
+	struct RigidPieces
+	{
+		std::vector<int>      comp;   // each vertex's piece
+		int                   n = 0;
+		std::vector<NiPoint3> rest;
+	};
+	RigidPieces rigidPieces(const std::vector<NiPoint3>& rest, const std::vector<std::uint32_t>& tris)
+	{
+		RigidPieces      rp;
+		const int        nv = static_cast<int>(rest.size());
+		std::vector<int> up(nv);
+		for (int i = 0; i < nv; ++i)
+			up[i] = i;
+		std::function<int(int)> root = [&](int x) { while (up[x] != x) x = up[x] = up[up[x]]; return x; };
+		for (std::size_t t = 0; t + 2 < tris.size(); t += 3)
+			for (int k = 0; k < 2; ++k)
+				if (tris[t + k] < static_cast<std::uint32_t>(nv) && tris[t + k + 1] < static_cast<std::uint32_t>(nv))
+					up[root(static_cast<int>(tris[t + k]))] = root(static_cast<int>(tris[t + k + 1]));
+		std::unordered_map<int, int> id;
+		rp.comp.resize(nv);
+		for (int i = 0; i < nv; ++i) {
+			const int r0 = root(i);
+			const int fresh = static_cast<int>(id.size());
+			rp.comp[i] = id.try_emplace(r0, fresh).first->second;
+		}
+		rp.n = static_cast<int>(id.size());
+		rp.rest = rest;
+		return rp;
+	}
+	// d: each vertex's move for one morph; w: how much each vertex's own move counts (near the face = more)
+	void rigidApply(const RigidPieces& rp, std::vector<NiPoint3>& d, const std::vector<float>& w)
+	{
+		const int nv = static_cast<int>(rp.comp.size());
+		if (nv == 0 || static_cast<int>(d.size()) != nv)
+			return;
+		for (int c = 0; c < rp.n; ++c) {
+			double sw = 0, cp[3]{}, cq[3]{};
+			for (int i = 0; i < nv; ++i) {
+				if (rp.comp[i] != c || w[i] <= 0.0f)
+					continue;
+				const double p[3] = { rp.rest[i].x, rp.rest[i].y, rp.rest[i].z }, q[3] = { p[0] + d[i].x, p[1] + d[i].y, p[2] + d[i].z };
+				sw += w[i];
+				for (int k = 0; k < 3; ++k) {
+					cp[k] += w[i] * p[k];
+					cq[k] += w[i] * q[k];
+				}
+			}
+			if (sw <= 1e-9) {   // none of it near the face: it stays
+				for (int i = 0; i < nv; ++i)
+					if (rp.comp[i] == c)
+						d[i] = NiPoint3();
+				continue;
+			}
+			for (int k = 0; k < 3; ++k) {
+				cp[k] /= sw;
+				cq[k] /= sw;
+			}
+			double M[3][3]{};
+			for (int i = 0; i < nv; ++i) {
+				if (rp.comp[i] != c || w[i] <= 0.0f)
+					continue;
+				const double p[3] = { rp.rest[i].x - cp[0], rp.rest[i].y - cp[1], rp.rest[i].z - cp[2] };
+				const double q[3] = { rp.rest[i].x + d[i].x - cq[0], rp.rest[i].y + d[i].y - cq[1], rp.rest[i].z + d[i].z - cq[2] };
+				for (int a = 0; a < 3; ++a)
+					for (int b2 = 0; b2 < 3; ++b2)
+						M[a][b2] += w[i] * q[a] * p[b2];
+			}
+			// its turn: the rotation that best carries the piece onto where the face takes it (Horn's quaternion fit -
+			// it holds for flat pieces too)
+			double S[3][3];
+			for (int a = 0; a < 3; ++a)
+				for (int b2 = 0; b2 < 3; ++b2)
+					S[a][b2] = M[b2][a];   // S[a][b] = sum p_a q_b
+			const double N[4][4] = {
+				{ S[0][0] + S[1][1] + S[2][2], S[1][2] - S[2][1], S[2][0] - S[0][2], S[0][1] - S[1][0] },
+				{ S[1][2] - S[2][1], S[0][0] - S[1][1] - S[2][2], S[0][1] + S[1][0], S[2][0] + S[0][2] },
+				{ S[2][0] - S[0][2], S[0][1] + S[1][0], -S[0][0] + S[1][1] - S[2][2], S[1][2] + S[2][1] },
+				{ S[0][1] - S[1][0], S[2][0] + S[0][2], S[1][2] + S[2][1], -S[0][0] - S[1][1] + S[2][2] }
+			};
+			double shift = 0;
+			for (int a = 0; a < 4; ++a)
+				for (int b2 = 0; b2 < 4; ++b2)
+					shift += std::fabs(N[a][b2]);
+			double qv[4] = { 1, 0, 0, 0 };
+			if (shift > 1e-12)
+				for (int it = 0; it < 200; ++it) {   // the largest eigenvector, by repeated multiplying (shifted to be positive)
+					double nq[4];
+					for (int a = 0; a < 4; ++a) {
+						nq[a] = shift * qv[a];
+						for (int b2 = 0; b2 < 4; ++b2)
+							nq[a] += N[a][b2] * qv[b2];
+					}
+					const double l = std::sqrt(nq[0] * nq[0] + nq[1] * nq[1] + nq[2] * nq[2] + nq[3] * nq[3]);
+					if (l < 1e-30)
+						break;
+					for (int a = 0; a < 4; ++a)
+						qv[a] = nq[a] / l;
+				}
+			const double w0 = qv[0], x = qv[1], y = qv[2], z = qv[3];
+			const double R[3][3] = {
+				{ w0 * w0 + x * x - y * y - z * z, 2 * (x * y - w0 * z), 2 * (x * z + w0 * y) },
+				{ 2 * (x * y + w0 * z), w0 * w0 - x * x + y * y - z * z, 2 * (y * z - w0 * x) },
+				{ 2 * (x * z - w0 * y), 2 * (y * z + w0 * x), w0 * w0 - x * x - y * y + z * z }
+			};
+			for (int i = 0; i < nv; ++i) {
+				if (rp.comp[i] != c)
+					continue;
+				const double p[3] = { rp.rest[i].x - cp[0], rp.rest[i].y - cp[1], rp.rest[i].z - cp[2] };
+				double       q[3];
+				for (int a = 0; a < 3; ++a)
+					q[a] = R[a][0] * p[0] + R[a][1] * p[1] + R[a][2] * p[2] + cq[a];
+				d[i] = NiPoint3(static_cast<float>(q[0] - rp.rest[i].x), static_cast<float>(q[1] - rp.rest[i].y), static_cast<float>(q[2] - rp.rest[i].z));
+			}
+		}
+	}
+
 	void makeBeardTri(Receiver& r, BGSHeadPart* hp, Receiver::Beard& b, Actor* act)
 	{
 		const auto& cfg = Config::get();
@@ -3737,6 +3868,22 @@ namespace
 		out.insert(out.end(), src.begin() + 64 + vBytes + mvBytes, src.begin() + 64 + vBytes + mvBytes + restBytes);   // triangles, UVs
 		std::int32_t nm = 0;
 		std::vector<NiPoint3> d(nv);
+		// 0.6.9g: a solid part (horn, hook...) moves piece by piece, not bent
+		const bool         rigid = rigidPart(hp);
+		RigidPieces        rp;
+		std::vector<float> rw;
+		if (rigid) {
+			std::vector<NiPoint3>      rest(nv);
+			std::vector<std::uint32_t> tt;
+			for (std::int32_t i = 0; i < nv; ++i)
+				std::memcpy(&rest[i].x, src.data() + 64 + static_cast<std::size_t>(i) * 12, 12);
+			for (std::int32_t t = 0; t < nt * 3; ++t)
+				tt.push_back(static_cast<std::uint32_t>(i32(64 + vBytes + mvBytes + static_cast<std::size_t>(t) * 4)));
+			rp = rigidPieces(rest, tt);
+			rw.resize(nv);
+			for (std::int32_t i = 0; i < nv; ++i)
+				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f);
+		}
 		for (int m = 0; m < kMorphs; ++m) {
 			if (hb.morph[m].empty())
 				continue;
@@ -3752,6 +3899,12 @@ namespace
 					}
 				d[i] = (b.toBeard * h) * (b.toBeardK * cfg.beardStrength * fade);
 				mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
+			}
+			if (rigid && mx >= 1e-4f) {
+				rigidApply(rp, d, rw);
+				mx = 0.0f;
+				for (const auto& q : d)
+					mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
 			}
 			if (mx < 1e-4f)
 				continue;   // nothing of the beard is over this part of the face
@@ -3816,6 +3969,12 @@ namespace
 						}
 					d[i] = beardDir * (w * fade * cfg.beardStrength * kBeardBoneUnits);
 					mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
+				}
+				if (rigid && mx >= 1e-3f) {
+					rigidApply(rp, d, rw);
+					mx = 0.0f;
+					for (const auto& q : d)
+						mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
 				}
 				if (mx < 1e-3f)
 					continue;
@@ -4919,6 +5078,11 @@ namespace
 					{   // the game's own file reader (loose or packed), as the mesh loader uses it
 						const auto bytes = readGameFile(hp->GetModel());
 						logs::info("DeepFit: maw -   the game's file reader gives {} bytes{}", bytes.size(), bytes.size() >= 20 ? std::string(" - starts \"") + std::string(bytes.data(), 20) + "\"" : std::string());
+					}
+					for (const char* other : { "meshes\\actors\\character\\character assets\\DeepFit\\humanmawtongueserpenttip.nif", "meshes\\actors\\character\\character assets\\DeepFit\\khajiitmawtonguebroadtip.nif", "meshes\\DeepFit\\TestShaft.nif" }) {   // meshes no face has used yet: can the loader load anything new now?
+						NiPointer<NiNode> o3;
+						const auto e3 = BSModelDB::Demand(other, o3, args);
+						logs::info("DeepFit: maw -   another mesh, {}: error {}{}", other, static_cast<int>(e3), o3 ? " (loaded)" : "");
 					}
 					// the same mesh asked for as the head part names it (no "meshes\\" in front), and in lower case
 					std::string low = path;
