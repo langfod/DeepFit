@@ -2533,8 +2533,9 @@ namespace
 			--r.gulpsLeft;
 			r.gulpNextAt = g_clock + 0.9 + std::uniform_real_distribution<float>(0.0f, 0.4f)(g_rng);
 		}
-		auto* strand = osFaceStrand();
-		auto* emit = osEmit();
+		// 0.6.9i: OStrands alone draws the cum (its own amounts) unless DeepFit's own is asked for - the face still shows it
+		auto* strand = cfg.ownFluids ? osFaceStrand() : nullptr;
+		auto* emit = cfg.ownFluids ? osEmit() : nullptr;
 		auto  uni = [](float a, float b) { return std::uniform_real_distribution<float>(a, b)(g_rng); };
 		const float* rgb = r.cumRgb;
 		// how much comes back out: deep less, practised less, already full more
@@ -2644,7 +2645,7 @@ namespace
 	void droolFor(Receiver& r, Actor* act, float delta)
 	{
 		const auto& cfg = Config::get();
-		if (!act || (!cfg.drool && !cfg.pullStrand) || delta <= 0.0f)
+		if (!act || !cfg.ownFluids || (!cfg.drool && !cfg.pullStrand) || delta <= 0.0f)   // 0.6.9i: OStrands alone unless asked
 			return;
 		auto* fn = osFaceStrand();
 		if (!fn)
@@ -4226,6 +4227,19 @@ namespace
 					for (int a = 0; a < 4; ++a)
 						qv[a] = nq[a] / l;
 				}
+			// 0.6.9i: only half the turn - turned fully the horn twisted on its root and its open base showed
+			if (qv[0] < 0)
+				for (auto& q : qv)
+					q = -q;
+			{
+				const double kTurn = 0.5;
+				qv[0] = (1.0 - kTurn) + kTurn * qv[0];
+				for (int a = 1; a < 4; ++a)
+					qv[a] *= kTurn;
+				const double l = std::sqrt(qv[0] * qv[0] + qv[1] * qv[1] + qv[2] * qv[2] + qv[3] * qv[3]);
+				for (auto& q : qv)
+					q /= l;
+			}
 			const double w0 = qv[0], x = qv[1], y = qv[2], z = qv[3];
 			const double R[3][3] = {
 				{ w0 * w0 + x * x - y * y - z * z, 2 * (x * y - w0 * z), 2 * (x * z + w0 * y) },
@@ -4307,8 +4321,9 @@ namespace
 				tt.push_back(static_cast<std::uint32_t>(i32(64 + vBytes + mvBytes + static_cast<std::size_t>(t) * 4)));
 			rp = rigidPieces(rest, tt);
 			rw.resize(nv);
+			// 0.6.9i: weighted to its root (the vertices nearest the face) - it turns about where it grows from, which stays on the skin
 			for (std::int32_t i = 0; i < nv; ++i)
-				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f);
+				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
 		}
 		for (int m = 0; m < kMorphs; ++m) {
 			if (hb.morph[m].empty())

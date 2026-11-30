@@ -675,56 +675,6 @@ namespace DeepFit::Menu
 				ch |= Slider("Brows lift with depth", &c.faceBrows, 0.0f, 1.0f, "%.2f");
 				ch |= Slider("Clench in a gag", &c.faceGag, 0.0f, 1.0f, "%.2f");
 			}
-			// 0.6.9g: drool through OStrands - one setting for every head, shown with the men's (main) set only
-			if (&c == &Config::get()) {
-				Section("Drool (OStrands)");
-				if (!DeepFit::OStrandsFound())
-					ImGuiMCP::TextDisabled("%s", T("Needs OStrands 0.8.0.9e or newer (the build from the Anatomica installer)."));
-				ch |= Check("Drool while he sucks", &c.drool);
-				Help("Strands of drool hang from the corners of his mouth (now and then the middle of his lower lip): more the deeper it goes, a burst when he gags. They stay on his face a while, then drip off. One setting for every head.");
-				if (c.drool) {
-					ch |= Slider("How much drool", &c.droolAmount, 0.0f, 3.0f, "%.2f");
-					ch |= Slider("Drool length", &c.droolLength, 1.0f, 20.0f, "%.1f units");
-				}
-				ch |= Check("A strand on his lip when it comes out", &c.pullStrand);
-				Help("When the shaft leaves his mouth a strand is left hanging from his lower lip (and one from a corner after a deep, wide one).");
-				// 0.6.9h
-				Section("Finish in his mouth (OStrands)");
-				ch |= Check("Finish in his mouth", &c.finishOn);
-				Help("When the man whose shaft is in his mouth comes (OStim's orgasm event), DeepFit shows it: deep in his throat it goes down with a run of gulps and little comes back; in his mouth some wells out of the corners and runs down his chin while the shaft is still in, and dribbles from his lower lip for a while after. The strand on his lip at pull-out is then his cum, in its colour (Anatomica's, when installed). Other mods can send DeepFit_Finish (sender = him, number = loads).");
-				if (c.finishOn) {
-					ch |= Slider("How much spills", &c.finishSpill, 0.0f, 3.0f, "%.2f");
-					ch |= Check("He swallows it", &c.finishGulps);
-					ch |= Check("Strings of it inside his mouth", &c.finishStrands);
-					Help("Once the shaft is out and his mouth is open, strings of cum hang inside it, from his upper lip and palate down towards his tongue.");
-					if (c.finishStrands)
-						ch |= Slider("They hang for", &c.finishStrandLife, 2.0f, 60.0f, "%.0f s");
-					// 0.6.9i
-					ch |= Slider("Chance he spits it out", &c.finishSpitChance, 0.0f, 1.0f, "%.2f");
-					Help("Not deep: instead of swallowing he opens his mouth once the shaft is out and it pours over his lower lip in one stream.");
-					ch |= Slider("Chance he shows it first", &c.finishShowChance, 0.0f, 1.0f, "%.2f");
-					Help("Not deep: once the shaft is out he holds his mouth open with it on his tongue and strings between his lips, swallows, and opens again - empty.");
-					ch |= Slider("He shows it for", &c.finishShowHold, 0.5f, 10.0f, "%.1f s");
-					ch |= Slider("How likely he chokes", &c.finishChoke, 0.0f, 2.0f, "%.2f");
-					Help("Deep: he may choke on it - a gag and a cough, some sprays out of his mouth. More likely with a big load, when he is new to it (Anatomica's oral experience) and when he is already full from the last few.");
-					ch |= Check("Out of his nose too", &c.finishNose);
-					Help("A choke on a big load, or a very big load deep in his throat, comes out of his nose as well.");
-					ch |= Slider("Cheeks puff out", &c.finishPuff, 0.0f, 2.0f, "%.2f units");
-					Help("A mouthful (not deep) puffs his cheeks out; they go down as he swallows or spits it out.");
-					ch |= Check("Lips stay parted after", &c.finishParted);
-					ch |= Check("It runs down his chin onto his chest", &c.finishChest);
-					ch |= Check("A string from his lip to the tip", &c.finishRope);
-					Help("As the shaft comes away a string of drops stretches from his lower lip to the tip, sags and breaks (drool, or cum after a finish).");
-					ch |= Check("Out early: the rest lands on his face", &c.finishFacePulse);
-					Help("The finish comes in 3 to 6 pulses. If the shaft comes out before they are done, the rest land on his lips, chin and tongue.");
-					ch |= Check("A beast gives more", &c.finishBySize);
-					Help("A werewolf, werebear or Vampire Lord gives two and a half times a man's load, other creatures twice: more pulses, more spills, a bigger swallow.");
-					ch |= Check("Practice shows", &c.finishPractice);
-					Help("With Anatomica: a man practised at it (its oral experience) spills less and chokes less than one new to it. Each finish also fills him: the next few soon after spill more and choke him more easily.");
-					ch |= Check("His eyes squeeze shut", &c.finishEyes);
-					Help("After a deep finish his eyes squeeze shut, then he blinks them open (with \"His face reacts\" on).");
-				}
-			}
 			return ch;
 		}
 
@@ -858,6 +808,62 @@ namespace DeepFit::Menu
 			if (ImGuiMCP::Button(T("Reload my beards in MFEE")))
 				DeepFit::RequestBeardHandOver();
 			Help("Your beards' files are made again and handed to MFEE, and your face takes them - a beard that does not follow the mouth yet should follow straight away, with no game restart. DeepFit already does this by itself when a beard's file is new or changed; this is for when it did not take. The log says whether MFEE took each one.");
+			if (ch)
+				c.save();
+		}
+
+		// 0.6.9i: how DeepFit works with OStrands and Anatomica - one set for every head and race
+		void __stdcall DrawIntegrations()
+		{
+			auto& c = Config::get();
+			bool  ch = false;
+			auto  sep = [](const char* t) { ImGuiMCP::SeparatorText(T(t)); };
+			ImGuiMCP::TextWrapped("%s", T("DeepFit decides where things happen at the mouth - it opens it, fits his lips round the shaft and moves them - and the other mods use that: OStrands draws the drool and cum at his lips as DeepFit has placed them (how much is OStrands' own settings), and Anatomica leaves the mouth to DeepFit (its anus and other effects are its own). These settings are for every head and race."));
+			sep("OStrands (drool and cum)");
+			ImGuiMCP::TextDisabled("%s", T(DeepFit::OStrandsFound() ? "OStrands found: it draws the drool and cum at his lips (its own amounts)." :
+			                                                              "OStrands (the build from the Anatomica installer) not found."));
+			ch |= Check("DeepFit's own drool and cum too", &c.ownFluids);
+			Help("Off (recommended): OStrands alone decides how much drool and cum there is - set it on OStrands' page (its Oral settings) - and DeepFit only gives it the place (his lips where DeepFit has moved them). On: DeepFit adds its own strands and spills on top of OStrands': drool from the corners while he sucks, a strand on his lip when the shaft comes out, a spill from the corners and dribbles after a finish, strings inside his open mouth.");
+			if (c.ownFluids) {
+				ch |= Check("Drool while he sucks", &c.drool);
+				if (c.drool) {
+					ch |= Slider("How much drool", &c.droolAmount, 0.0f, 3.0f, "%.2f");
+					ch |= Slider("Drool length", &c.droolLength, 1.0f, 20.0f, "%.1f units");
+				}
+				ch |= Check("A strand on his lip when it comes out", &c.pullStrand);
+				ch |= Check("A string from his lip to the tip", &c.finishRope);
+				ch |= Slider("How much spills after a finish", &c.finishSpill, 0.0f, 3.0f, "%.2f");
+				ch |= Check("Strings of it inside his mouth", &c.finishStrands);
+				if (c.finishStrands)
+					ch |= Slider("They hang for", &c.finishStrandLife, 2.0f, 60.0f, "%.0f s");
+				ch |= Check("It runs down his chin onto his chest", &c.finishChest);
+				ch |= Check("Out early: the rest lands on his face", &c.finishFacePulse);
+				ch |= Check("Out of his nose too", &c.finishNose);
+			}
+			sep("Finish in his mouth");
+			ch |= Check("Finish in his mouth", &c.finishOn);
+			Help("When the man whose shaft is in his mouth comes (OStim's orgasm event, or DeepFit_Finish from another mod - Anatomica sends it with the amount), his face shows it: in his throat he swallows it down with a run of gulps; in his mouth his cheeks fill out, and once the shaft is out he swallows, spits it out or shows it first.");
+			if (c.finishOn) {
+				ch |= Check("He swallows it", &c.finishGulps);
+				ch |= Slider("Cheeks puff out", &c.finishPuff, 0.0f, 2.0f, "%.2f units");
+				ch |= Slider("Chance he spits it out", &c.finishSpitChance, 0.0f, 1.0f, "%.2f");
+				Help("Not deep: once the shaft is out he opens his mouth to let it out instead of swallowing.");
+				ch |= Slider("Chance he shows it first", &c.finishShowChance, 0.0f, 1.0f, "%.2f");
+				Help("Not deep: once the shaft is out he holds his mouth open to show it, swallows, and opens again - empty.");
+				ch |= Slider("He shows it for", &c.finishShowHold, 0.5f, 10.0f, "%.1f s");
+				ch |= Slider("How likely he chokes", &c.finishChoke, 0.0f, 2.0f, "%.2f");
+				Help("Deep: he may choke on it - a gag and a cough. More likely with a big load, when he is new to it (Anatomica's oral experience) and when he is already full from the last few.");
+				ch |= Check("Lips stay parted after", &c.finishParted);
+				ch |= Check("His eyes squeeze shut", &c.finishEyes);
+				Help("After a deep finish his eyes squeeze shut, then he blinks them open (with \"His face reacts\" on).");
+				ch |= Check("A werewolf gives more", &c.finishBySize);
+				Help("A werewolf, werebear or Vampire Lord gives two and a half times a man's load: more pulses, a bigger, slower swallow, and he chokes more easily.");
+				ch |= Check("Practice shows", &c.finishPractice);
+				Help("With Anatomica: a man practised at it (its oral experience) chokes less than one new to it. Each finish also fills him: the next few soon after choke him more easily.");
+			}
+			sep("Anatomica");
+			ImGuiMCP::TextDisabled("%s", T(DeepFit::AnatomicaFound() ? "Anatomica found: it leaves the mouth to DeepFit (switched on by itself), reads where his lips are from DeepFit, and tells DeepFit of gags, gulps, the shaft's shape and a finish (with its amount)." :
+			                                                               "Anatomica not found."));
 			if (ch)
 				c.save();
 		}
@@ -1217,6 +1223,7 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Throat", DrawThroat);
 		SKSEMenuFramework::AddSectionItem("Beards", DrawBeards);   // 0.5.0
 		SKSEMenuFramework::AddSectionItem("Sounds", DrawSounds);
+		SKSEMenuFramework::AddSectionItem("Integrations", DrawIntegrations);   // 0.6.9i
 		SKSEMenuFramework::AddSectionItem("Mouth colour", DrawMawColour);   // 0.6.5
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
 		SKSEMenuFramework::AddSectionItem("Info", DrawInfo);

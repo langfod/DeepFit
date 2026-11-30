@@ -123,6 +123,7 @@ struct Config
 	float faceEyes = 0.5f;
 	float faceBrows = 0.4f;
 	float faceGag = 0.8f;
+	bool  ownFluids = false;       // 0.6.9i: DeepFit's own drool / cum strands and spills on top of OStrands' (off: OStrands alone, at the lips DeepFit places)
 	bool  drool = true;            // 0.6.9g: OStrands draws drool from the corners of his mouth while he sucks
 	float droolAmount = 1.0f;      //         how much (1 = about one strand every few seconds when deep)
 	float droolLength = 6.0f;      //         how long a strand stretches (units)
