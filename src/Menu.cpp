@@ -858,16 +858,23 @@ namespace DeepFit::Menu
 				}
 				Help("How the teeth look: clean (the default), slightly dirty (yellowed, stained at the gum line and between the teeth), worn (yellowed, chipped edges, fine cracks), gold caps (on the canines and a couple more), gappy (a few teeth missing), ivory (warm cream), bone (pale grey, matt), pearl (bright white, a blue sheen at the edge), nicotine (yellow-brown, darker between the teeth), rotten (grey-brown, decay spots), bloodstained (red at the gum line and between the teeth), obsidian (glossy black), silver caps (on the canines), jewelled (a small gem in the canines), tribal (dark etched lines on the front teeth), glowing tips (pale tips) or venom (green-yellow towards the tips). The gum is coloured as the inside of the mouth. Which looks NPCs may get is ticked per head below.");
 			}
-			// 0.6.9: vampires' teeth over everything else
+			// 0.6.9f: vampires' teeth - ticks
 			{
-				const char* vt[] = { T("As everyone else"), T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed") };
-				int sel = c.vampTeeth + 1;
-				if (ImGuiMCP::Combo(T("Vampires' teeth"), &sel, vt, 11)) {
-					c.vampTeeth = sel - 1;
-					ch = true;
-					again = true;
+				static const char* const vt[] = { "As made", "Thick", "Fangs", "Extra fangs", "Brutal fangs", "Shark", "Serpent", "Tusks", "Werewolf", "Filed" };
+				ImGuiMCP::Text("%s", T("Vampires' teeth"));
+				ImGuiMCP::PushID("vampteeth");
+				for (int i = 0; i < 10; ++i) {
+					bool b = (c.vampTeeth >> i) & 1;
+					if (i % 4)
+						ImGuiMCP::SameLine();
+					if (ImGuiMCP::Checkbox(T(vt[i]), &b)) {
+						c.vampTeeth = b ? (c.vampTeeth | (1 << i)) : (c.vampTeeth & ~(1 << i));
+						ch = true;
+						again = true;
+					}
 				}
-				Help("Vampires (you, and NPCs with maws) always get these teeth, whatever is chosen above or picked for an NPC. As everyone else: no difference for vampires.");
+				ImGuiMCP::PopID();
+				Help("Vampires (you, and NPCs with maws) only ever get the teeth ticked here, whatever is chosen above or picked for an NPC: your own choice if it is ticked, otherwise the first ticked; each NPC vampire one of those ticked. Nothing ticked: vampires get teeth as everyone else.");
 			}
 			ch |= Slider("Wetness", &c.mawWet, 0.0f, 1.0f, "%.2f");
 			Help("How wet the inside of the mouth, the tongue and the teeth look - their shine. 0 is no shine at all (the teeth keep a faint sheen). Shows at once.");

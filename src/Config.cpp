@@ -121,7 +121,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "MawSkinSmart") bl(mawSkinSmart);
 		else if (k == "MawStyle") { try { mawStyle = std::clamp(std::stoi(v), 0, 7); } catch (...) {} }
 		else if (k == "TeethLook") { try { teethLook = std::clamp(std::stoi(v), 0, 16); } catch (...) {} }
-		else if (k == "VampireTeeth") { try { vampTeeth = std::clamp(std::stoi(v), -1, 9); } catch (...) {} }
+		else if (k == "VampireTeethMask") { try { vampTeeth = std::stoi(v) & 0x3FF; } catch (...) {} }   // 0.6.9f: ticks (the old VampireTeeth is not read)
 		else if (k == "MawWet") fl(mawWet);
 		else if (k == "TipOn") bl(tipOn);
 		else if (k == "NpcMaws") bl(npcMaws);
@@ -325,7 +325,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },
 		{ "MawOn", b2(mawOn) }, { "MawTongue", std::to_string(mawTongue) }, { "MawColour", c3(mawColour) }, { "TongueColour", c3(tongueColour) },
-		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawStyle", std::to_string(mawStyle) }, { "VampireTeeth", std::to_string(vampTeeth) }, { "TeethLook", std::to_string(teethLook) }, { "MawWet", f2(mawWet) }, { "MawTeeth", std::to_string(mawTeeth) }, { "MawTongueTex", std::to_string(mawTongueTex) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "NpcMaws", b2(npcMaws) }, { "NpcPresets", b2(npcPresets) }, { "NpcTongues", m4(npcTongues) }, { "NpcMawTex", m4(npcMawTex) }, { "NpcTongueTex", m4(npcTongueTex) }, { "NpcTeethLooks", m4(npcTeethLooks) }, { "TipOn", b2(tipOn) }, { "TipColour", c3(tipColour) }, { "TipStrength", f2(tipStrength) }, { "TipHueShift", f2(tipHueShift) }, { "MawRestore", mawRestore },
+		{ "MawSkinSmart", b2(mawSkinSmart) }, { "MawStyle", std::to_string(mawStyle) }, { "VampireTeethMask", std::to_string(vampTeeth) }, { "TeethLook", std::to_string(teethLook) }, { "MawWet", f2(mawWet) }, { "MawTeeth", std::to_string(mawTeeth) }, { "MawTongueTex", std::to_string(mawTongueTex) }, { "MawHueShift", f2(mawHueShift) }, { "TongueHueShift", f2(tongueHueShift) }, { "NpcMaws", b2(npcMaws) }, { "NpcPresets", b2(npcPresets) }, { "NpcTongues", m4(npcTongues) }, { "NpcMawTex", m4(npcMawTex) }, { "NpcTongueTex", m4(npcTongueTex) }, { "NpcTeethLooks", m4(npcTeethLooks) }, { "TipOn", b2(tipOn) }, { "TipColour", c3(tipColour) }, { "TipStrength", f2(tipStrength) }, { "TipHueShift", f2(tipHueShift) }, { "MawRestore", mawRestore },
 	};
 	if (lookOnly) {
 		std::vector<std::pair<std::string, std::string>> out;

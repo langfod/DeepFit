@@ -4715,10 +4715,19 @@ namespace
 		const char* e = r->GetFormEditorID();
 		return e && std::strstr(e, "Vampire") != nullptr;
 	}
-	int teethFor(const TESRace* r, int v)
+	// 0.6.9f: vampires get one of the teeth ticked for them (none ticked: as everyone else); the one chosen when it is ticked,
+	// otherwise one of the ticked (r01: an NPC's own pick; the player gets the first)
+	int teethFor(const TESRace* r, int v, float r01 = 0.0f)
 	{
-		const int vt = Config::get().vampTeeth;
-		return vt >= 0 && isVampireRace(r) ? std::clamp(vt, 0, kTeethKinds - 1) : std::clamp(v, 0, kTeethKinds - 1);
+		v = std::clamp(v, 0, kTeethKinds - 1);
+		const int mask = Config::get().vampTeeth & ((1 << kTeethKinds) - 1);
+		if (!mask || !isVampireRace(r) || ((mask >> v) & 1))
+			return v;
+		int on[kTeethKinds], c = 0;
+		for (int i = 0; i < kTeethKinds; ++i)
+			if ((mask >> i) & 1)
+				on[c++] = i;
+		return on[std::min(static_cast<int>(r01 * c), c - 1)];
 	}
 	BGSHeadPart* mawTeeth(int kind, int v)   // 0 as made (the maw's own), 1 thick, 2 fangs, 3 extra fangs, 4 brutal (0.6.9e)
 	{
@@ -4869,6 +4878,26 @@ namespace
 			return nullptr;
 		}
 	}
+	// 0.6.9f: DeepFit's maw parts' meshes loaded before his face is built with them (and kept loaded): a part whose mesh was
+	// not loaded yet was left off his face - every newer teeth shape and the gum were missing
+	std::unordered_map<std::string, NiPointer<NiNode>> g_mawPreload;
+	void preloadParts(const std::vector<BGSHeadPart*>& parts)
+	{
+		BSModelDB::DBTraits::ArgsType args{};
+		for (auto* hp : parts) {
+			if (!hp || !isMawPart(hp) || !hp->GetModel() || !*hp->GetModel())
+				continue;
+			std::string path = std::string("meshes\\") + hp->GetModel();
+			if (g_mawPreload.contains(path))
+				continue;
+			NiPointer<NiNode> out;
+			const auto e = BSModelDB::Demand(path.c_str(), out, args);
+			if (e == BSResource::ErrorCode::kNone && out)
+				g_mawPreload.emplace(path, out);
+			else if (Config::get().debugLog)
+				logs::info("DeepFit: maw - {} did not load (error {})", path, static_cast<int>(e));
+		}
+	}
 	// on or off, and which tongue, as the settings say (only a man of an Argonian race for now); true = his face changed
 	bool applyMaw(PlayerCharacter* pc)
 	{
@@ -4985,6 +5014,7 @@ namespace
 				logs::info("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 7)]);
 			return texChanged;
 		}
+		preloadParts(next);   // 0.6.9f
 		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
 		std::copy(next.begin(), next.end(), arr);
 		auto* old = base->headParts;
@@ -5175,7 +5205,7 @@ namespace
 		m.mawTex = pick(cfg.npcMawTex[kind], g_mawTex[7] ? 8 : 7, std::clamp(cfg.mawStyle, 0, g_mawTex[7] ? 7 : 6));
 		m.tongueTex = pick(cfg.npcTongueTex[kind], 8, std::clamp(cfg.mawTongueTex, 0, 7));
 		const float t = rnd();
-		m.teeth = teethFor(face->GetRace(), t < 0.6f ? 0 : t < 0.85f ? 1 : 2);   // 0.6.9: vampires as the menu says
+		m.teeth = teethFor(face->GetRace(), t < 0.6f ? 0 : t < 0.85f ? 1 : 2, rnd());   // 0.6.9: vampires as the menu says
 		const float lk = rnd();
 		m.look = cfg.npcTeethLooks[kind] ? pick(cfg.npcTeethLooks[kind], kLooks, 0) : (lk < 0.7f ? 0 : lk < 0.9f ? 1 : 2);   // 0.6.9g: one of the looks ticked for this head
 		m.tip = rnd() < 0.35f;
@@ -5229,6 +5259,7 @@ namespace
 		}
 		if (next == cur)
 			return false;
+		preloadParts(next);   // 0.6.9f: its maw's meshes loaded first
 		auto* arr = RE::calloc<BGSHeadPart*>(next.size());
 		std::copy(next.begin(), next.end(), arr);
 		auto* old = face->headParts;
@@ -5316,47 +5347,6 @@ namespace
 			return false;
 		return g_clock - g_loadedAt > 5.0;
 	}
-	// 0.6.9c: Game.RegenerateHead (SKSE's) called straight, not through the script machine: asking the script machine to call
-	// it crashed the game in its own lookup (an empty function slot in its Game script - another mod's unbound function).
-	// Here each slot is looked at under a guard, empty ones skipped. 1 = done, 0 = not found, -1 = no Game script, -2 = failed
-	int regenerateHeadGuarded(BSScript::ObjectTypeInfo* t, int& nulls)
-	{
-		__try {
-			auto*      it = t->GetGlobalFuncIter();
-			const auto n = t->GetNumGlobalFuncs();
-			int        found = 0;
-			for (std::uint32_t i = 0; it && i < n; ++i) {
-				BSScript::IFunction* f = it[i].func.get();
-				if (!f) {
-					++nulls;
-					continue;
-				}
-				const char* nm = f->GetName().c_str();
-				if (found || !nm || _stricmp(nm, "RegenerateHead") != 0 || !f->GetIsNative() || !f->GetIsStatic())
-					continue;
-				// SKSE's native functions: the callback right after the 0x50-byte NativeFunctionBase; void (StaticFunctionTag*)
-				auto cb = *reinterpret_cast<void (**)(void*)>(reinterpret_cast<std::uintptr_t>(f) + 0x50);
-				if (!cb)
-					return -2;
-				cb(nullptr);
-				found = 1;
-			}
-			return found;
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			return -2;
-		}
-	}
-	bool cfg_debugLog() { return Config::get().debugLog; }
-	int regenerateHead(int& nulls)
-	{
-		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
-		if (!vm)
-			return -1;
-		BSTSmartPointer<BSScript::ObjectTypeInfo> type;
-		if (!vm->GetScriptObjectTypeNoLoad1(BSFixedString("Game"), type) || !type)
-			return -1;
-		return regenerateHeadGuarded(type.get(), nulls);
-	}
 	bool mawPartsMissing(PlayerCharacter* pc)
 	{
 		auto* base = pc ? pc->GetActorBase() : nullptr;
@@ -5434,14 +5424,11 @@ namespace
 		if (g_mawRegenAt > 0 && g_clock > g_mawRegenAt && gameSettled()) {
 			g_mawRegenAt = -1;
 			if (mawPartsMissing(pc) && g_mawRegenTries++ < 3) {
-				int nulls = 0;
-				const int r = regenerateHead(nulls);
-				if (r == 1)
-					logs::info("DeepFit: maw - its parts were left off his face; his head is regenerated (try {})", g_mawRegenTries);
-				else
-					logs::info("DeepFit: maw - its parts were left off his face; the game's RegenerateHead was not found ({}) - RaceMenu brings them back", r);
-				if (nulls && cfg_debugLog())
-					logs::info("DeepFit: (the script machine's Game script has {} empty function slot(s) - a mod left a function unbound)", nulls);
+				// 0.6.9f: built again (its meshes are loaded by now); asking the game's RegenerateHead is gone
+				preloadParts(std::vector<BGSHeadPart*>(pc->GetActorBase()->headParts, pc->GetActorBase()->headParts + pc->GetActorBase()->numHeadParts));
+				pc->DoReset3D(false);
+				g_mawRoot = pc->Get3D(false);
+				logs::info("DeepFit: maw - its parts were left off his face; his face is built again (try {})", g_mawRegenTries);
 				g_mawRegenAt = g_clock + 1.0;   // looked at again
 				g_mawTintAt = -1e9;
 				g_mawLogAt = g_clock + 2.0;
