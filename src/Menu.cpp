@@ -817,6 +817,8 @@ namespace DeepFit::Menu
 		// 0.6.9i: how DeepFit works with OStrands and Anatomica - one set for every head and race
 		void __stdcall DrawIntegrations()
 		{
+			ImGuiMCP::TextWrapped("%s", T(DeepFit::SkyrimNetText().c_str()));   // 0.6.9k
+			Help("With SkyrimNet, DeepFit tells it what each DeepFit maw looks like (its tongue, teeth and colours) - for its prompts, as {{ deepfit_maw(actorUUID) }}. The DeepFit SkyrimNet pack puts it in each NPC's description, so NPCs can notice a forked tongue or filed teeth.");
 			auto& c = Config::get();
 			bool  ch = false;
 			auto  sep = [](const char* t) { ImGuiMCP::SeparatorText(T(t)); };
@@ -863,6 +865,43 @@ namespace DeepFit::Menu
 				ch |= Check("Practice shows", &c.finishPractice);
 				Help("With Anatomica: a man practised at it (its oral experience) chokes less than one new to it. Each finish also fills him: the next few soon after choke him more easily.");
 			}
+			sep("Size (TNG)");   // 0.6.9k
+			ch |= Check("A bigger one makes him gag and choke more", &c.chanceBySize);
+			Help("The partner's TNG size changes how often he gags on a deep thrust and how likely he chokes on a finish: XS hardly ever (a fifth as often), S half, M as set, L half as often again, XL twice. A werewolf, werebear or Vampire Lord counts as XL. Without TNG (or no size for him) as set.");
+			if (c.chanceBySize)
+				ch |= Slider("How much the size counts", &c.sizeChanceK, 0.0f, 2.0f, "%.2f");
+			if (DeepFit::MncFound()) {   // 0.6.9k: only with More Nasty Critters
+				sep("More Nasty Critters");
+				ch |= Check("Their size from the shaft itself", &c.critMeasure);
+				Help("Creatures have no TNG size: how often he gags and chokes, and whether his lips count as stretched, go by how thick the shaft DeepFit reads in his mouth is (instead of counting every creature as XL).");
+				ch |= Check("A knot ties his jaw open", &c.critKnotTie);
+				Help("A knotted finish (wolves, dogs - or Anatomica says it is knotted) deep in his mouth ties his jaw open round the knot for a while; then it pops free with a gag.");
+				if (c.critKnotTie)
+					ch |= Slider("Tied for", &c.critTieSecs, 1.0f, 60.0f, "%.0f s");
+				ch |= Check("The load by kind", &c.critLoads);
+				Help("How much each kind gives, instead of twice a man's: a horse four times, a dragon three and a half, giants, trolls and bears three, spiders and chaurus two and a half, a sabre cat twice, wolves and dogs one and a half, small ones (foxes, goats, skeevers) a little less than a man. More pulses, more gulps, and he chokes more easily.");
+				ch |= Check("A flare seals his lips", &c.critFlareSeal);
+				Help("A flared finish (a horse - or Anatomica says it is flared) opens his jaw wider and seals his lips round it: he can't spit it out or show it, he has to swallow it all.");
+				ch |= Check("His belly swells", &c.critBelly);
+				Help("Many big loads soon after one another swell his belly a little (a body morph, through RaceMenu's NiOverride), and it goes down again over a few minutes. The morph must exist on his body (BodySlide).");
+				if (c.critBelly) {
+					static char morph[64] = "";
+					if (!morph[0])
+						std::snprintf(morph, sizeof(morph), "%s", c.critBellyMorph.c_str());
+					if (ImGuiMCP::InputText(T("Belly morph"), morph, sizeof(morph))) {
+						c.critBellyMorph = morph;
+						ch = true;
+					}
+					ch |= Slider("Belly at most", &c.critBellyMax, 0.0f, 1.0f, "%.2f");
+				}
+				ch |= Check("Thicker or thinner by kind", &c.critThick);
+				Help("DeepFit's own strands and spills (\"DeepFit's own drool and cum too\" above): thicker and slower from horses, giants, trolls, dragons and spiders, thinner from wolves, dogs and small ones. OStrands' own amounts are set on its page.");
+				ch |= Check("Name the kind for SkyrimNet", &c.critNames);
+				Help("SkyrimNet's sentences say what it is - \"the stallion's huge flared cock\", \"the wolf's knotted cock\" - instead of the creature's name in game.");
+			}
+			sep("SkyrimNet");
+			ch |= Check("Tell SkyrimNet what happens", &c.snEvents);
+			Help("DeepFit sends a mod event when he gags, chokes, takes it down his throat, has his lips stretched wide round a big one or a knot, pulls off gasping for breath after a long or hard go, gets a finish, swallows, spits it out, shows it on his tongue, or is full (DeepFitSN_Gag, _Choke, _Deep, _Stretch, _Breathless, _Finish, _Swallow, _Spit, _Show, _Full - sender: whose mouth, the text: what happened). The DeepFit SkyrimNet pack's triggers turn them into narration and memories for the NPCs nearby; other mods can use them too.");
 			sep("Anatomica");
 			ImGuiMCP::TextDisabled("%s", T(DeepFit::AnatomicaFound() ? "Anatomica found: it leaves the mouth to DeepFit (switched on by itself), reads where his lips are from DeepFit, and tells DeepFit of gags, gulps, the shaft's shape and a finish (with its amount)." :
 			                                                               "Anatomica not found."));
@@ -871,6 +910,7 @@ namespace DeepFit::Menu
 		}
 
 		// 0.6.5: DeepFit's own Argonian maw - on / off, its tongue, and the colours of the inside of the mouth and the tongue
+		bool MawPresetRow(DeepFit::NpcMawChoice& ed);   // 0.6.9k (below)
 		void __stdcall DrawMawColour()
 		{
 			auto& c = Config::get();
@@ -1034,6 +1074,44 @@ namespace DeepFit::Menu
 				}
 			}
 			Help("Colours show at once on your character.");
+			// 0.6.9k: named maws for yourself too
+			{
+				DeepFit::NpcMawChoice me;
+				me.tongue = c.mawTongue;
+				me.teeth = c.mawTeeth;
+				me.look = c.teethLook;
+				me.mawTex = c.mawStyle;
+				me.tongueTex = c.mawTongueTex;
+				me.tip = c.tipOn;
+				me.tipA = c.tipStrength;
+				me.bright = 1.0f;
+				me.wet = c.mawWet;
+				for (int q = 0; q < 3; ++q) {
+					me.col[0][q] = c.mawColour[q];
+					me.col[1][q] = c.tongueColour[q];
+					me.col[2][q] = c.tipColour[q];
+				}
+				ImGuiMCP::PushID("mypreset");
+				if (MawPresetRow(me)) {
+					c.mawTongue = me.tongue;
+					c.mawTeeth = me.teeth;
+					c.teethLook = me.look;
+					c.mawStyle = me.mawTex;
+					c.mawTongueTex = me.tongueTex;
+					c.tipOn = me.tip;
+					c.tipStrength = me.tipA;
+					for (int q = 0; q < 3; ++q) {
+						c.mawColour[q] = me.col[0][q];
+						c.tongueColour[q] = me.col[1][q];
+						c.tipColour[q] = me.col[2][q];
+					}
+					c.mawSkinSmart = false;   // (its colours as they are)
+					ch = true;
+					again = true;
+				}
+				ImGuiMCP::PopID();
+				Help("For yourself, a preset's brightness and wetness are not used (the sliders above are everyone's).");
+			}
 			// 0.6.8: a second colour towards the tongue's tip
 			if (Check("Colour the tongue's tip", &c.tipOn)) {
 				ch = true;
@@ -1048,6 +1126,194 @@ namespace DeepFit::Menu
 				c.save();
 			if (again)
 				DeepFit::RequestMawUpdate();
+		}
+
+		// 0.6.9k: a whole maw - its parts, looks and colours (the Selected NPC and Race defaults pages)
+		bool MawEditor(DeepFit::NpcMawChoice& ed)
+		{
+			bool        ch = false;
+			const char* tongues[] = { T("Normal"), T("Long"), T("Forked"), T("Broad"), T("Pointed"), T("Thick"), T("Serpent") };
+			ch |= ImGuiMCP::Combo(T("Tongue"), &ed.tongue, tongues, 7);
+			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed") };
+			ch |= ImGuiMCP::Combo(T("Teeth"), &ed.teeth, teethNames, 10);
+			const char* looks[] = { T("Clean"), T("Slightly dirty"), T("Worn"), T("Gold caps"), T("Gappy"), T("Ivory"), T("Bone"), T("Pearl"), T("Nicotine"), T("Rotten"), T("Bloodstained"), T("Obsidian"), T("Silver caps"), T("Jewelled"), T("Tribal"), T("Glowing tips"), T("Venom") };
+			ch |= ImGuiMCP::Combo(T("Teeth look"), &ed.look, looks, 17);
+			const char* styles[] = { T("Natural"), T("Ribbed"), T("Soft"), T("Pebbled"), T("Veined"), T("Reptile"), T("Dragon"), T("Human") };
+			ch |= ImGuiMCP::Combo(T("Texture"), &ed.mawTex, styles, 8);
+			const char* ttex[] = { T("Natural"), T("Velvet"), T("Smooth"), T("Rough"), T("Scaled"), T("Ridged"), T("Two-tone"), T("Dragon") };
+			ch |= ImGuiMCP::Combo(T("Tongue texture"), &ed.tongueTex, ttex, 8);
+			Help("Changing the tongue, teeth or a texture builds the NPC's face again (a moment later); colours show at once.");
+			ch |= ImGuiMCP::ColorEdit3(T("Inside of the mouth"), ed.col[0]);
+			ch |= ImGuiMCP::ColorEdit3(T("Tongue colour"), ed.col[1]);
+			if (ImGuiMCP::BeginCombo(T("Colour presets"), T("Pick one..."))) {
+				for (int i = 0; i < kMawPresetCount; ++i)
+					if (ImGuiMCP::Selectable(T(kMawPresets[i].name), false)) {
+						for (int q = 0; q < 3; ++q) {
+							ed.col[0][q] = kMawPresets[i].maw[q];
+							ed.col[1][q] = kMawPresets[i].tongue[q];
+						}
+						ch = true;
+					}
+				ImGuiMCP::EndCombo();
+			}
+			ch |= ImGuiMCP::Checkbox(T("Colour the tongue's tip"), &ed.tip);
+			if (ed.tip) {
+				ch |= ImGuiMCP::ColorEdit3(T("Tip colour"), ed.col[2]);
+				ch |= ImGuiMCP::SliderFloat(T("Tip strength"), &ed.tipA, 0.0f, 1.0f, "%.2f");
+			}
+			ch |= ImGuiMCP::SliderFloat(T("Brightness"), &ed.bright, 0.2f, 2.0f, "x%.2f");
+			Help("How bright this maw's mouth and tongue are - on top of the Brightness on the Mouth colour page.");
+			bool ownWet = ed.wet >= 0.0f;
+			if (ImGuiMCP::Checkbox(T("Its own wetness"), &ownWet)) {
+				ed.wet = ownWet ? std::clamp(Config::get().mawWet, 0.0f, 1.0f) : -1.0f;
+				ch = true;
+			}
+			if (ownWet) {
+				ImGuiMCP::SameLine();
+				ch |= ImGuiMCP::SliderFloat(T("Wetness"), &ed.wet, 0.0f, 1.0f, "%.2f");
+			}
+			Help("Off: the Wetness on the Mouth colour page.");
+			return ch;
+		}
+		// 0.6.9k: named maws - use one, save this one, delete one
+		bool MawPresetRow(DeepFit::NpcMawChoice& ed)
+		{
+			static std::string pick;
+			static char        name[64] = "";
+			bool               used = false;
+			const auto         names = DeepFit::MawPresetNames();
+			if (std::find(names.begin(), names.end(), pick) == names.end())
+				pick.clear();
+			if (ImGuiMCP::BeginCombo(T("Maw presets"), pick.empty() ? T("Pick one...") : pick.c_str())) {
+				for (const auto& n : names)
+					if (ImGuiMCP::Selectable(n.c_str(), n == pick))
+						pick = n;
+				ImGuiMCP::EndCombo();
+			}
+			if (!pick.empty()) {
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::Button(T("Use")) && DeepFit::GetMawPreset(pick, ed))
+					used = true;
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::Button(T("Delete"))) {
+					DeepFit::SetMawPreset(pick, nullptr);
+					pick.clear();
+				}
+			}
+			ImGuiMCP::InputText(T("Preset name"), name, sizeof(name));
+			ImGuiMCP::SameLine();
+			if (ImGuiMCP::Button(T("Save as a preset")) && name[0]) {
+				DeepFit::SetMawPreset(name, &ed);
+				pick = name;
+				name[0] = 0;
+			}
+			Help("A whole maw (tongue, teeth, their look, textures, colours, brightness and wetness) kept under a name, in Data\\SKSE\\Plugins\\DeepFit_MawPresets.ini - for yourself (the Mouth colour page), any NPC or a race.");
+			return used;
+		}
+
+		// 0.6.9k: the NPC picked in the console - its maw chosen by hand
+		void __stdcall DrawSelectedNpc()
+		{
+			static std::string           editKey;
+			static DeepFit::NpcMawChoice ed;
+			static int                   hold = 0;     // frames the edit is kept while the game catches up
+			static int                   resync = 0;   // frames it is taken from the game again (after a re-roll)
+			ImGuiMCP::TextWrapped("%s", T("Open the console (~), click an NPC, close the console, and choose its maw here. It is kept for that NPC (in Data\\SKSE\\Plugins\\DeepFit_NPCs.ini). Only NPCs that get DeepFit's maw (High Poly Head faces built in game, no pre-made FaceGen face) can be changed."));
+			const auto s = DeepFit::GetSelectedNpc();
+			if (!s.any) {
+				ImGuiMCP::TextDisabled("%s", T("Nothing is picked in the console."));
+				return;
+			}
+			ImGuiMCP::SeparatorText(s.name.empty() ? T("(no name)") : s.name.c_str());
+			if (!s.race.empty())
+				ImGuiMCP::Text("%s: %s", T("Race"), s.race.c_str());
+			if (!s.ok) {
+				ImGuiMCP::TextWrapped("%s", T(s.why.c_str()));
+				return;
+			}
+			static const char* const heads[4] = { "Argonian man", "Human man", "Human woman", "Khajiit man" };
+			static const char* const from[3] = { "picked for it", "its race's default", "chosen by hand" };
+			ImGuiMCP::Text("%s - %s", T(heads[std::clamp(s.kind, 0, 3)]), s.own ? T("keeps its own mouth") : T(from[std::clamp(s.from, 0, 2)]));
+			ImGuiMCP::PushID("selnpc");
+			bool own = s.own;
+			if (ImGuiMCP::Checkbox(T("Keep their own mouth"), &own))
+				DeepFit::SetSelectedNpcOwn(s.key, own);
+			Help("On: this NPC never gets DeepFit's maw - its own mouth is given back (its face is built again).");
+			if (s.own) {
+				ImGuiMCP::PopID();
+				return;
+			}
+			if (hold > 0)
+				--hold;
+			if (resync > 0)
+				--resync;
+			if (editKey != s.key || resync > 0 || (s.from != 2 && hold == 0)) {
+				editKey = s.key;
+				ed = s.cur;
+			}
+			bool ch = MawEditor(ed);
+			ImGuiMCP::Separator();
+			ch |= MawPresetRow(ed);
+			if (ch) {
+				hold = 30;
+				DeepFit::SetSelectedNpcMaw(s.key, &ed);
+			}
+			ImGuiMCP::Separator();
+			if (ImGuiMCP::Button(T("Re-roll"))) {
+				DeepFit::RerollSelectedNpc(s.key);
+				hold = 0;
+				resync = 30;
+			}
+			Help("A new maw picked at random for this NPC (from the ticks on the Mouth colour page) - kept as chosen by hand, so you can change it from there.");
+			if (s.from == 2) {
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::Button(T("Back to its default"))) {
+					DeepFit::SetSelectedNpcMaw(s.key, nullptr);
+					hold = 0;
+					resync = 30;
+				}
+				Help("Forgets the hand-picked maw: the NPC gets its race's default again (Race defaults page), or one picked for it.");
+			}
+			ImGuiMCP::PopID();
+		}
+
+		// 0.6.9k: each race's maw - what its NPCs get when none was chosen for them by hand
+		void __stdcall DrawRaceMaws()
+		{
+			ImGuiMCP::TextWrapped("%s", T("Each race's maw: what its NPCs get when none was chosen for them by hand (each NPC's colours a little varied). DeepFit starts each race of Skyrim with one close to its lore - change any of them, or add the race of the NPC picked in the console. Kept in Data\\SKSE\\Plugins\\DeepFit_Races.ini."));
+			bool on = DeepFit::RaceMawsOn();
+			if (ImGuiMCP::Checkbox(T("Use race defaults"), &on))
+				DeepFit::SetRaceMawsOn(on);
+			Help("Off: NPCs without a hand-picked maw get one picked at random (from the ticks on the Mouth colour page), as before.");
+			const auto sel = DeepFit::GetSelectedNpc();
+			auto       races = DeepFit::GetRaceMaws();
+			if (sel.ok && !sel.raceKey.empty() && std::none_of(races.begin(), races.end(), [&](const auto& r) { return r.key == sel.raceKey; })) {
+				const std::string b = std::string(T("Add a default for")) + " " + (sel.race.empty() ? sel.raceKey : sel.race);
+				if (ImGuiMCP::Button(b.c_str()))
+					DeepFit::SetRaceMaw(sel.raceKey, sel.race, &sel.cur);
+				Help("A race DeepFit has no default for (a modded race): starts from the selected NPC's current maw.");
+			}
+			static std::unordered_map<std::string, DeepFit::NpcMawChoice> eds;
+			for (auto& r : races) {
+				ImGuiMCP::PushID(r.key.c_str());
+				const std::string title = r.label + (r.edited ? std::string(" *") : std::string());
+				if (ImGuiMCP::CollapsingHeader((title + "###hdr").c_str())) {
+					auto it = eds.find(r.key);
+					if (it == eds.end())
+						it = eds.emplace(r.key, r.c).first;
+					auto& ed = it->second;
+					bool  ch = MawEditor(ed);
+					ch |= MawPresetRow(ed);
+					if (ch)
+						DeepFit::SetRaceMaw(r.key, r.label, &ed);
+					if (r.edited && ImGuiMCP::Button(r.lore ? T("Back to the lore default") : T("Remove this race"))) {
+						DeepFit::SetRaceMaw(r.key, "", nullptr);
+						eds.erase(r.key);
+					}
+				} else
+					eds.erase(r.key);   // (picked up again from the file when opened)
+				ImGuiMCP::PopID();
+			}
 		}
 
 		void __stdcall DrawTesting()
@@ -1240,6 +1506,8 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Sounds", DrawSounds);
 		SKSEMenuFramework::AddSectionItem("Integrations", DrawIntegrations);   // 0.6.9i
 		SKSEMenuFramework::AddSectionItem("Mouth colour", DrawMawColour);   // 0.6.5
+		SKSEMenuFramework::AddSectionItem("Selected NPC", DrawSelectedNpc);   // 0.6.9k
+		SKSEMenuFramework::AddSectionItem("Race defaults", DrawRaceMaws);   // 0.6.9k
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
 		SKSEMenuFramework::AddSectionItem("Info", DrawInfo);
 		logs::info("DeepFit: settings pages added to the SKSE Menu Framework");

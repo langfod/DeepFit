@@ -44,9 +44,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	logs::info("DeepFit 0.6.9j loading");
+	logs::info("DeepFit 0.6.9k loading");
 	Config::get().load();
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);
+	if (auto* pap = SKSE::GetPapyrusInterface())   // 0.6.9k: DeepFitNative.MawText (SkyrimNet)
+		pap->Register(DeepFit::RegisterPapyrus);
 	return true;
 }

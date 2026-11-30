@@ -149,6 +149,20 @@ struct Config
 	bool  finishBySize = true;        //         a beast gives more (werewolf 2.5x, other creatures 2x)
 	bool  finishPractice = true;      //         practised (Anatomica's oral experience) spills and chokes less
 	bool  finishEyes = true;          //         after a deep one his eyes squeeze shut, then blink open
+	bool  chanceBySize = true;        // 0.6.9k: a bigger one makes him gag / choke more often, a small one hardly at all (TNG's size)
+	float sizeChanceK = 1.0f;         //         how much the size counts (0 none, 1 as made, 2 double)
+	bool  snEvents = true;            // 0.6.9k: tell other mods (SkyrimNet's triggers) what happens at his mouth - DeepFitSN_* mod events
+	// 0.6.9k: More Nasty Critters only (the menu section is hidden without MoreNastyCritters.esp)
+	bool        critMeasure = true;      // their size (gag / choke / stretch) from the shaft DeepFit reads, not TNG
+	bool        critKnotTie = true;      // a knotted finish in his throat ties his jaw open round the knot for a while
+	float       critTieSecs = 8.0f;      //   how long (seconds)
+	bool        critLoads = true;        // the load by kind (a horse's far more, a fox's less) instead of a flat x2
+	bool        critFlareSeal = true;    // a flared finish seals his lips - he can't spit it out, it opens his jaw wider
+	bool        critBelly = false;       // his belly swells with many big loads (a body morph through RaceMenu)
+	std::string critBellyMorph = "PregnancyBelly";
+	float       critBellyMax = 0.6f;     //   the most it is set to (0-1)
+	bool        critThick = true;        // thicker / thinner cum by kind (DeepFit's own strands)
+	bool        critNames = true;        // SkyrimNet's sentences name the kind ("the stallion's flared cock")
 	float lipDrag = 0.35f;         // 0.4.0: lips roll out as he pulls back, tuck in as he pushes in (units)
 	float lipDragSpeed = 20.0f;    // stroke speed (units a second) for the full drag
 	float recoverHold = 1.0f;      // 0.4.0: after he pulls out the mouth stays open this long (s) ...

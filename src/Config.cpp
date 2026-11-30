@@ -181,6 +181,19 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "FinishBySize") bl(finishBySize);
 		else if (k == "FinishPractice") bl(finishPractice);
 		else if (k == "FinishEyes") bl(finishEyes);
+		if (k == "ChanceBySize") bl(chanceBySize);   // 0.6.9k
+		else if (k == "SizeChanceStrength") { fl(sizeChanceK); sizeChanceK = std::clamp(sizeChanceK, 0.0f, 2.0f); }
+		else if (k == "SkyrimNetEvents") bl(snEvents);
+		if (k == "CritMeasure") bl(critMeasure);   // 0.6.9k
+		else if (k == "CritKnotTie") bl(critKnotTie);
+		else if (k == "CritTieSeconds") { fl(critTieSecs); critTieSecs = std::clamp(critTieSecs, 1.0f, 60.0f); }
+		else if (k == "CritLoads") bl(critLoads);
+		else if (k == "CritFlareSeal") bl(critFlareSeal);
+		else if (k == "CritBelly") bl(critBelly);
+		else if (k == "CritBellyMorph") critBellyMorph = v;
+		else if (k == "CritBellyMax") { fl(critBellyMax); critBellyMax = std::clamp(critBellyMax, 0.0f, 1.0f); }
+		else if (k == "CritThick") bl(critThick);
+		else if (k == "CritNames") bl(critNames);
 		// (0.5.3: split into shorter chains - MSVC stops at 128 else-ifs in a row: "blocks nested too deeply")
 		if (k == "LipDrag") fl(lipDrag);
 		else if (k == "LipDragSpeed") fl(lipDragSpeed);
@@ -337,6 +350,10 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "FinishSpitChance", f2(finishSpitChance) }, { "FinishShowChance", f2(finishShowChance) }, { "FinishShowHold", f2(finishShowHold) }, { "FinishChoke", f2(finishChoke) },
 		{ "FinishNose", b2(finishNose) }, { "FinishPuff", f2(finishPuff) }, { "FinishParted", b2(finishParted) }, { "FinishChest", b2(finishChest) }, { "FinishRope", b2(finishRope) },
 		{ "FinishFacePulse", b2(finishFacePulse) }, { "FinishBySize", b2(finishBySize) }, { "FinishPractice", b2(finishPractice) }, { "FinishEyes", b2(finishEyes) },
+		{ "ChanceBySize", b2(chanceBySize) }, { "SizeChanceStrength", f2(sizeChanceK) }, { "SkyrimNetEvents", b2(snEvents) },
+		{ "CritMeasure", b2(critMeasure) }, { "CritKnotTie", b2(critKnotTie) }, { "CritTieSeconds", f2(critTieSecs) }, { "CritLoads", b2(critLoads) },
+		{ "CritFlareSeal", b2(critFlareSeal) }, { "CritBelly", b2(critBelly) }, { "CritBellyMorph", critBellyMorph }, { "CritBellyMax", f2(critBellyMax) },
+		{ "CritThick", b2(critThick) }, { "CritNames", b2(critNames) },
 		{ "LipDrag", f2(lipDrag) }, { "LipDragSpeed", f2(lipDragSpeed) },
 		{ "RecoverHold", f2(recoverHold) }, { "RecoverOpen", f2(recoverOpen) }, { "RecoverGulp", b2(recoverGulp) },
 		{ "AutoGagGulp", b2(autoGagGulp) }, { "AutoDeep", f2(autoDeep) }, { "AutoGagSpeed", f2(autoGagSpeed) },

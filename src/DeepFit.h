@@ -27,6 +27,49 @@ namespace DeepFit
 		int   mine = -1;        // -1 not known (TNG not there, or no answer yet)
 		bool  fromTng = false;
 	};
+	// 0.6.9k: maws chosen by hand - for the NPC picked in the console (the menu's "Selected NPC" page), for a race (the
+	// "Race defaults" page), and named ones (presets) for anyone
+	struct NpcMawChoice
+	{
+		int   tongue = 0, teeth = 0, mawTex = 0, tongueTex = 0, look = 0;
+		bool  tip = false;
+		float tipA = 0.8f;
+		float col[3][3]{};   // inside of the mouth, tongue, tip
+		float bright = 1.0f;   // times the menu's Brightness
+		float wet = -1.0f;     // below 0: the menu's Wetness
+	};
+	struct SelectedNpc
+	{
+		bool         any = false;     // something is picked in the console
+		bool         ok = false;      // it can have DeepFit's maw
+		std::string  name, why, key;  // its name; why not; its plugin and ID
+		std::string  race, raceKey;   // its race's name; its race (editor ID, lower case, no "vampire")
+		int          kind = -1;       // 0 Argonian man, 1 human man, 2 human woman, 3 Khajiit man
+		int          from = 0;        // 2 chosen by hand, 1 its race's, 0 picked for it
+		bool         own = false;     // keeps its own mouth
+		NpcMawChoice cur;
+	};
+	struct RaceMaw
+	{
+		std::string  key, label;
+		bool         lore = false;     // one of DeepFit's own (lore) races
+		bool         edited = false;   // changed in the menu
+		NpcMawChoice c;
+	};
+	SelectedNpc              GetSelectedNpc();
+	void                     SetSelectedNpcMaw(const std::string& a_key, const NpcMawChoice* a_choice);   // nullptr: its default again
+	void                     SetSelectedNpcOwn(const std::string& a_key, bool a_own);
+	void                     RerollSelectedNpc(const std::string& a_key);
+	std::vector<RaceMaw>     GetRaceMaws();
+	void                     SetRaceMaw(const std::string& a_key, const std::string& a_label, const NpcMawChoice* a_choice);   // nullptr: the lore one again (or none)
+	bool                     RaceMawsOn();
+	void                     SetRaceMawsOn(bool a_on);
+	std::vector<std::string> MawPresetNames();
+	bool                     GetMawPreset(const std::string& a_name, NpcMawChoice& a_out);
+	void                     SetMawPreset(const std::string& a_name, const NpcMawChoice* a_choice);   // nullptr: deleted
+	bool        RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm);   // 0.6.9k: DeepFitNative.MawText (SkyrimNet's deepfit_maw)
+	std::string SkyrimNetText();
+	bool        MncFound();   // 0.6.9k: More Nasty Critters (MoreNastyCritters.esp) is loaded
 	TngSizes GetTngSizes();
 	int      SoundCount(const char* a_kind);
 	bool     MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up);   // 0.6.9g: for Anatomica (DeepFit_MouthFrame)

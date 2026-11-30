@@ -3,6 +3,8 @@
 #include <functional>
 #include <cctype>
 #include <mutex>
+#include <map>
+#include <array>
 #include <random>
 #include <filesystem>
 #include "DeepFit.h"
@@ -242,6 +244,18 @@ namespace
 		float                 puff = 0.0f, puffWant = 0.0f;   // cheeks full (units out)
 		float                 jawExtra = 0.0f;       // the jaw held open after (spitting, showing it, lips parted) - morph units
 		float                 gulpScale = 1.0f;      // a big load: a bigger, slower swallow
+		// 0.6.9k: told to other mods (DeepFitSN_* mod events - SkyrimNet's triggers)
+		double                gagToldAt = -1e9, gagMissAt = -1e9, deepToldAt = -1e9, lastFullAt = -1e9;
+		double                inAt = -1e9, stretchToldAt = -1e9, breathToldAt = -1e9;
+		float                 stretchT = 0.0f, deepT = 0.0f;   // seconds his lips have been stretched wide / it has been deep, this time in
+		int                   gagsIn = 0;                      // gags this time in
+		bool                  stretchKnot = false;
+		// 0.6.9k: More Nasty Critters - a knot tie, a flared finish, his belly, the cum's thickness
+		double                tieUntil = -1e9, flareUntil = -1e9;
+		bool                  tied = false;
+		float                 critFull = 0.0f, bellySent = 0.0f, cumThick = 1.0f;
+		double                bellyAt = -1e9;
+		bool                  toldSpit = false, toldShow = false, toldSwallow = false, toldNose = false;
 		NiPoint3              tipPos{};              // the shaft's point nearest his lips (its tip once it is out)
 		bool                  tipOk = false;
 		std::uint32_t         ropeId = 0;
@@ -503,6 +517,135 @@ namespace
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
 	std::unordered_map<FormID, Partner>  g_partners;
+
+	// 0.6.9k: the partner's size (TNG's size category, asked once each) - a bigger one makes him gag and choke more often
+	std::mutex                      g_sizeLock;
+	std::unordered_map<FormID, int> g_giverSize;   // 0-4 TNG's XS..XL; -1 none / not TNG; -2 asked
+	float giverLoad(FormID giver);
+	void  askGiverSize(FormID giver);
+	// 0.6.9k: More Nasty Critters (MoreNastyCritters.esp loaded) - what kind of creature a partner is, by his race's editor ID
+	bool mncOn()
+	{
+		static int on = -1;
+		if (on < 0)
+			if (auto* dh = TESDataHandler::GetSingleton())
+				on = (dh->LookupModByName("MoreNastyCritters.esp") || dh->LookupLoadedLightModByName("MoreNastyCritters.esp")) ? 1 : 0;
+		return on == 1;
+	}
+	enum class Crit { None, Canine, Horse, Big, Small, Sabre, Bug, Dragon, Undead, Other };
+	struct CritInfo
+	{
+		Crit        kind = Crit::None;
+		const char* noun = "";
+	};
+	CritInfo critOf(FormID giver)   // None: a person (werewolves, werebears and Vampire Lords too), or no MNC
+	{
+		if (!giver || !mncOn())
+			return {};
+		auto* a = TESForm::LookupByID<Actor>(giver);
+		auto* race = a ? a->GetRace() : nullptr;
+		if (!race || !(race->HasKeywordString("ActorTypeCreature") || race->HasKeywordString("ActorTypeAnimal")))
+			return {};
+		std::string ed = race->GetFormEditorID() ? race->GetFormEditorID() : "";
+		for (auto& c : ed)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (ed.find("werewolf") != std::string::npos || ed.find("werebear") != std::string::npos || ed.find("vampirelord") != std::string::npos)
+			return {};
+		static const std::pair<const char*, CritInfo> kTable[] = {
+			{ "sabre", { Crit::Sabre, "sabre cat" } }, { "horse", { Crit::Horse, "stallion" } }, { "wolf", { Crit::Canine, "wolf" } },
+			{ "dog", { Crit::Canine, "hound" } }, { "husky", { Crit::Canine, "hound" } }, { "hound", { Crit::Canine, "hound" } }, { "fox", { Crit::Small, "fox" } },
+			{ "skeever", { Crit::Small, "skeever" } }, { "goat", { Crit::Small, "goat" } }, { "deer", { Crit::Small, "stag" } }, { "elk", { Crit::Small, "stag" } },
+			{ "riekling", { Crit::Small, "riekling" } }, { "boar", { Crit::Other, "boar" } }, { "giant", { Crit::Big, "giant" } },
+			{ "mammoth", { Crit::Big, "mammoth" } }, { "troll", { Crit::Big, "troll" } }, { "bear", { Crit::Big, "bear" } }, { "gargoyle", { Crit::Big, "gargoyle" } },
+			{ "lurker", { Crit::Big, "lurker" } }, { "daedroth", { Crit::Big, "daedroth" } }, { "ogre", { Crit::Big, "ogre" } },
+			{ "spider", { Crit::Bug, "spider" } }, { "chaurus", { Crit::Bug, "chaurus" } }, { "dragonpriest", { Crit::Undead, "dragon priest" } },
+			{ "dragon", { Crit::Dragon, "dragon" } }, { "draugr", { Crit::Undead, "draugr" } }, { "skeleton", { Crit::Undead, "skeleton" } },
+			{ "atronach", { Crit::Other, "atronach" } },
+		};
+		for (const auto& [w, ci] : kTable)
+			if (ed.find(w) != std::string::npos)
+				return ci;
+		return { Crit::Other, "" };
+	}
+	bool partnerRadius(FormID giver, float& out);
+	int   giverSizeCat(FormID giver)
+	{
+		if (!giver)
+			return -1;
+		{
+			std::lock_guard lk(g_sizeLock);
+			if (auto it = g_giverSize.find(giver); it != g_giverSize.end())
+				return it->second >= 0 ? it->second : -1;
+		}
+		askGiverSize(giver);
+		return -1;
+	}
+	float sizeChance(FormID giver)   // the chances times this
+	{
+		const auto& cfg = Config::get();
+		if (!cfg.chanceBySize || !giver)
+			return 1.0f;
+		static const float kCat[5] = { 0.2f, 0.5f, 1.0f, 1.5f, 2.0f };
+		int cat = giverSizeCat(giver);
+		if (cfg.critMeasure && critOf(giver).kind != Crit::None) {   // 0.6.9k: a creature - from the shaft DeepFit reads
+			float rad = 0.0f;
+			if (partnerRadius(giver, rad))
+				cat = rad < 1.0f ? 0 : rad < 1.3f ? 1 : rad < 1.75f ? 2 : rad < 2.3f ? 3 : 4;
+		}
+		float     k = cat >= 0 ? kCat[cat] : (giverLoad(giver) > 1.5f ? 2.0f : 1.0f);   // a beast: as big as XL
+		return std::max(0.05f, 1.0f + (k - 1.0f) * cfg.sizeChanceK);
+	}
+	std::string sizeWord(FormID giver)
+	{
+		static const char* const kW[5] = { "small", "modest", "", "large", "huge" };
+		int cat = giverSizeCat(giver);
+		if (Config::get().critMeasure && critOf(giver).kind != Crit::None) {   // 0.6.9k
+			float rad = 0.0f;
+			if (partnerRadius(giver, rad))
+				cat = rad < 1.0f ? 0 : rad < 1.3f ? 1 : rad < 1.75f ? 2 : rad < 2.3f ? 3 : 4;
+		}
+		if (cat >= 0)
+			return kW[cat];
+		return giverLoad(giver) > 1.5f ? "monstrous" : "";
+	}
+	std::string nameOf(Actor* a, const char* none = "someone")
+	{
+		const char* n = a ? a->GetDisplayFullName() : nullptr;
+		return n && *n ? n : none;
+	}
+	std::string giverName(FormID giver)
+	{
+		auto* g = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
+		if (const auto ci = critOf(giver); ci.kind != Crit::None && *ci.noun && Config::get().critNames)   // 0.6.9k: "the stallion"
+			return std::string("the ") + ci.noun;
+		return g ? nameOf(g) : "his partner";
+	}
+	std::string shaftOf(FormID giver)   // "Ulfric's large cock" / "the stallion's huge flared cock"
+	{
+		auto*             g = giver ? TESForm::LookupByID<Actor>(giver) : nullptr;
+		const std::string w = sizeWord(giver);
+		const auto        ci = critOf(giver);
+		const char*       shape = !Config::get().critNames ? "" : ci.kind == Crit::Horse ? "flared " : ci.kind == Crit::Canine ? "knotted " :
+		                                                    ci.kind == Crit::Sabre ? "barbed " : ci.kind == Crit::Dragon ? "ridged " : "";
+		return (g ? giverName(giver) + "'s " : std::string("a ")) + (w.empty() ? "" : w + " ") + shape + "cock";
+	}
+	// a DeepFitSN_* mod event: sender = whose mouth it is, strArg = what happened (a plain sentence), numArg = how much
+	void snSend(const char* a_name, Actor* a_who, const std::string& a_text, float a_num = 1.0f)
+	{
+		if (!Config::get().snEvents || !a_who)
+			return;
+		std::string text = a_text;
+		if (auto* b = a_who->GetActorBase(); b && b->GetSex() == SEX::kFemale)   // (the sentences say "his")
+			for (auto [from, to] : { std::pair{ " his ", " her " }, std::pair{ " him", " her" } })
+				for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += std::strlen(to))
+					text.replace(at, std::strlen(from), to);
+		if (auto* src = SKSE::GetModCallbackEventSource()) {
+			SKSE::ModCallbackEvent ev{ a_name, text.c_str(), a_num, a_who };
+			src->SendEvent(&ev);
+		}
+		if (Config::get().debugLog)
+			logs::info("DeepFit: {} - {}", a_name, a_text);
+	}
 
 	// 0.6.5: who is in an OStim / SexLab scene - only they are fitted (SceneOnly)
 	TESFaction*                        g_sceneFac[4]{};
@@ -1470,8 +1613,9 @@ namespace
 			float want[kMorphs] = {};
 			if (through || (inMouth && DeepFit::MegaMouthNow())) {   // 0.3.1: Mega mouth opens fully as soon as it is in his mouth
 				// 0.4.4: a knotted schlong all the way in: the knot at his lips opens his mouth further
-				const bool knotIn = g_clock - r.shapeAt < 5.0 && r.shape == 4 && depth > cfg.throatFrom + cfg.autoDeep;
-				r.knotOpen += ((knotIn ? cfg.shapeKnotOpen : 0.0f) - r.knotOpen) * (1.0f - std::exp(-delta * 4.0f));
+				const bool knotIn = (g_clock - r.shapeAt < 5.0 && r.shape == 4 && depth > cfg.throatFrom + cfg.autoDeep) || g_clock < r.tieUntil;   // 0.6.9k: or tied
+				const float knotTo = knotIn ? cfg.shapeKnotOpen : g_clock < r.flareUntil ? 0.7f * cfg.shapeKnotOpen : 0.0f;   // 0.6.9k: a flare at the finish
+				r.knotOpen += (knotTo - r.knotOpen) * (1.0f - std::exp(-delta * 4.0f));
 				// 0.5.4: "Open the jaw to the shaft's underside" (snouts) - only the lower jaw opens, so it drops as far as the
 				// shaft's underside is below the lower lip, not the shaft's whole height: a shaft riding high in a snout (on
 				// the upper teeth) left the jaw hanging open far below it
@@ -1495,7 +1639,14 @@ namespace
 					want[kUpperJaw] = 100.0f * cfg.upperJawDown * std::clamp(want[0] / 100.0f, 0.0f, 1.0f);
 				}
 				want[2] = DeepFit::MegaMouthNow() ? cfg.morphMax : std::max(0.0f, (width + cfg.mouthExtra - restWidth) * 0.5f) / std::max(cfg.widenUnits, 0.1f) * 100.0f;
-			}
+				// 0.6.9k: his lips stretched wide round it (a big one, or a knot) - told once it has held a moment
+				// (its width near his mouth's own width at rest, or TNG's XL / a beast)
+				const bool wide = !DeepFit::MegaMouthNow() &&
+				                  (r.knotOpen > 0.5f || width >= 0.8f * restWidth || giverSizeCat(r.giver) >= 4 || giverLoad(r.giver) > 1.5f);
+				r.stretchT = wide ? r.stretchT + delta : 0.0f;
+				r.stretchKnot = r.knotOpen > 0.5f;
+			} else
+				r.stretchT = 0.0f;
 			if (cfg.throatMorphs && (through || inMouth)) {
 				// 0.3.4: one smooth ridge instead of three lumps one after another. The three morphs overlap down his
 				// throat (from the SMP Head tri): TH1 just under the chin (it pushes down), TH3 the middle, TH2 low by
@@ -1664,6 +1815,13 @@ namespace
 				if (r.depthPrev >= 0.0f && delta > 0.0f)
 					r.vel += ((depth - r.depthPrev) / delta - r.vel) * (1.0f - std::exp(-delta * 12.0f));
 				r.depthPrev = depth;
+				if (!r.wasIn) {   // 0.6.9k: this time in
+					r.inAt = g_clock;
+					r.gagsIn = 0;
+					r.deepT = 0.0f;
+				}
+				if (depth > cfg.throatFrom)
+					r.deepT += delta;
 				r.wasIn = true;
 				r.leftJaw = r.morph[0];
 				const float dk = std::clamp((depth - 2.0f) / std::max(cfg.throatFrom + 4.0f, 1.0f), 0.0f, 1.0f);
@@ -1677,9 +1835,13 @@ namespace
 				// a gag or a swallow by itself (Anatomica's own, when it sends them, come first)
 				if (cfg.autoGagGulp && g_clock - r.extAt > 10.0) {
 					const bool deep = depth > cfg.throatFrom + cfg.autoDeep;
-					if (deep && r.vel > cfg.autoGagSpeed && g_clock - r.gagAt > cfg.autoGagCooldown) {
-						r.gagAt = g_clock;
-						r.gagK = std::clamp(r.vel / std::max(cfg.autoGagSpeed, 1.0f) * 0.7f, 0.5f, 1.5f);
+					const float sk = sizeChance(r.giver);   // 0.6.9k: a bigger one more often (one roll a thrust)
+					if (deep && r.vel > cfg.autoGagSpeed && g_clock - r.gagAt > cfg.autoGagCooldown / std::max(sk, 0.5f) && g_clock - r.gagMissAt > cfg.autoGagCooldown) {
+						if (std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng) < std::min(sk, 1.0f)) {
+							r.gagAt = g_clock;
+							r.gagK = std::clamp(r.vel / std::max(cfg.autoGagSpeed, 1.0f) * 0.7f * std::sqrt(std::max(sk, 0.3f)), 0.5f, 1.8f);
+						} else
+							r.gagMissAt = g_clock;
 					}
 					if (deep && std::fabs(r.vel) < 4.0f) {
 						r.holdT += delta;
@@ -2439,9 +2601,30 @@ namespace
 			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 		if (ed.find("werewolf") != std::string::npos || ed.find("werebear") != std::string::npos || ed.find("vampirelord") != std::string::npos)
 			return 2.5f;
+		if (const auto ci = critOf(giver); ci.kind != Crit::None && Config::get().critLoads) {   // 0.6.9k: by kind (More Nasty Critters)
+			switch (ci.kind) {
+			case Crit::Horse: return 4.0f;
+			case Crit::Dragon: return 3.5f;
+			case Crit::Big: return 3.0f;
+			case Crit::Bug: return 2.5f;
+			case Crit::Sabre: return 2.0f;
+			case Crit::Canine: return 1.5f;
+			case Crit::Undead: return 1.5f;
+			case Crit::Small: return 0.8f;
+			default: return 2.0f;
+			}
+		}
 		if (race->HasKeywordString("ActorTypeCreature") || race->HasKeywordString("ActorTypeAnimal"))
 			return 2.0f;
 		return 1.0f;
+	}
+	bool partnerRadius(FormID giver, float& out)   // 0.6.9k: his shaft's thickness as DeepFit read it (false: not read)
+	{
+		auto it = g_partners.find(giver);
+		if (it == g_partners.end() || it->second.shapes.empty())
+			return false;
+		out = it->second.radius;
+		return true;
 	}
 	// a finish starts (from the event handler: on the game thread; the frame work does the rest)
 	void startFinish(Receiver& r, float loads)
@@ -2465,6 +2648,7 @@ namespace
 		r.spillAt = r.dribbleAt = -1e9;
 		r.outDuringFinish = -1e9;
 		r.showGulped = r.choked = false;
+		r.toldSpit = r.toldShow = r.toldSwallow = r.toldNose = false;   // 0.6.9k
 		cumColourOf(r.giver, r.cumRgb);
 		// in pulses: 3 to 6, a bigger load more of them
 		r.pulsesLeft = std::clamp(3 + static_cast<int>(uni(0.0f, 2.0f) + r.finishLoads), 3, 6);
@@ -2474,18 +2658,76 @@ namespace
 		// how it goes: spat out (not deep), shown first, or choked on (deep and too much: more so new to it or already full)
 		r.spit = !r.finishDeep && uni(0.0f, 1.0f) < cfg.finishSpitChance;
 		r.show = !r.spit && !r.finishDeep && uni(0.0f, 1.0f) < cfg.finishShowChance;
-		const float chokeK = cfg.finishChoke * r.expK * (0.4f + 0.3f * r.finishLoads + 0.35f * before);
+		const float chokeK = cfg.finishChoke * r.expK * (0.4f + 0.3f * r.finishLoads + 0.35f * before) * sizeChance(r.giver);   // 0.6.9k: by size
 		r.choke = r.finishDeep && uni(0.0f, 1.0f) < chokeK;
 		r.chokeAt = r.choke ? g_clock + uni(0.6f, 1.2f) : -1e9;
+		// 0.6.9k: More Nasty Critters - a knot ties his jaw open, a flare seals his lips, his belly, the cum's thickness
+		{
+			const auto ci = critOf(r.giver);
+			r.cumThick = 1.0f;
+			if (ci.kind != Crit::None) {
+				r.critFull += r.finishLoads;
+				if (cfg.critThick)
+					r.cumThick = ci.kind == Crit::Bug ? 1.6f : (ci.kind == Crit::Horse || ci.kind == Crit::Big || ci.kind == Crit::Dragon) ? 1.4f :
+					             ci.kind == Crit::Small ? 0.7f : ci.kind == Crit::Canine ? 0.8f : 1.0f;
+			}
+			const bool knotted = mncOn() && (ci.kind == Crit::Canine || (g_clock - r.shapeAt < 5.0 && r.shape == 4));
+			const bool flared = mncOn() && (ci.kind == Crit::Horse || (g_clock - r.shapeAt < 5.0 && r.shape == 3));
+			if (cfg.critKnotTie && knotted && r.full && r.depthK > 0.5f) {
+				r.tieUntil = g_clock + cfg.critTieSecs;
+				r.tied = true;
+				if (act)
+					snSend("DeepFitSN_Tied", act.get(), std::format("{}'s knot swells behind {}'s lips, tying his jaw open round it.", giverName(r.giver), nameOf(act.get())), cfg.critTieSecs);
+			}
+			if (cfg.critFlareSeal && flared && r.full) {
+				r.flareUntil = g_clock + 4.0;
+				r.spit = false;
+				r.show = false;
+			}
+		}
 		r.gulpsLeft = 0;
 		if (cfg.finishGulps && !r.spit && !g_anatomica) {   // with Anatomica its own gulps come (DeepFit_Gulp)
 			r.gulpsLeft = std::clamp(static_cast<int>(std::lround(r.finishLoads * (r.finishDeep ? 3.0f : 1.5f))), 1, 6);
 			r.gulpNextAt = g_clock + (r.finishDeep ? 0.5 : (r.show ? 6.0 : 1.8));
 		}
+		if (act) {   // 0.6.9k: told (SkyrimNet)
+			const std::string who = nameOf(act.get());
+			std::string fin = r.finishDeep ? std::format("{} takes {}'s load straight down his throat", who, giverName(r.giver))
+			                               : std::format("{} gets a mouthful of {}'s load", who, giverName(r.giver));
+			if (g_clock < r.flareUntil)   // 0.6.9k
+				fin += " - the flare seals his lips, so he has to swallow it all";
+			else if (r.finishLoads >= 3.0f)
+				fin += " - far more than a man's";
+			snSend("DeepFitSN_Finish", act.get(), fin + ".", r.finishLoads);
+			if (r.fullness >= 3.0f && g_clock - r.lastFullAt > 60.0) {
+				r.lastFullAt = g_clock;
+				snSend("DeepFitSN_Full", act.get(), std::format("{} has swallowed so much his belly feels full of it.", who), r.fullness);
+			}
+		}
 		if (cfg.debugLog)
 			logs::info("DeepFit: a finish in his mouth ({:.1f} loads in {} pulses, {}{}{}{}; full {:.1f}, practice {:.2f})", r.finishLoads, r.pulsesLeft,
 				r.finishDeep ? "deep - down his throat" : "in his mouth", r.spit ? ", spat out" : "", r.show ? ", shown first" : "", r.choke ? ", he chokes" : "",
 				r.fullness, r.expK);
+	}
+	// 0.6.9k: More Nasty Critters - his belly swells with many big loads (RaceMenu's NiOverride body morph), and goes down again
+	void bellyFor(Receiver& r, Actor* act, float delta)
+	{
+		const auto& cfg = Config::get();
+		r.critFull = std::max(0.0f, r.critFull - delta / 180.0f);
+		if (!act || !mncOn() || (!cfg.critBelly && r.bellySent <= 0.0f) || g_clock - r.bellyAt < 1.0)
+			return;
+		const float want = cfg.critBelly ? std::clamp((r.critFull - 2.0f) / 6.0f, 0.0f, 1.0f) * cfg.critBellyMax : 0.0f;
+		if (std::fabs(want - r.bellySent) < 0.02f && !(want == 0.0f && r.bellySent > 0.0f))
+			return;
+		r.bellyAt = g_clock;
+		r.bellySent = want;
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || cfg.critBellyMorph.empty())
+			return;
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
+		vm->DispatchStaticCall("NiOverride", "SetBodyMorph",
+			MakeFunctionArguments(static_cast<TESObjectREFR*>(act), BSFixedString(cfg.critBellyMorph.c_str()), BSFixedString("DeepFit"), static_cast<float>(want)), none);
+		vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", MakeFunctionArguments(static_cast<TESObjectREFR*>(act)), none);
 	}
 	void finishFor(Receiver& r, Actor* act, float delta)
 	{
@@ -2523,9 +2765,21 @@ namespace
 		if (t < 0.0 || t > 40.0 || !act)
 			return;
 		// shown: he swallows when the show is over
+		if (r.show && outAfter && !r.toldShow && tl > 0.3) {   // 0.6.9k
+			r.toldShow = true;
+			snSend("DeepFitSN_Show", act, std::format("{} opens his mouth to show the load on his tongue before swallowing.", nameOf(act)), r.finishLoads);
+		}
 		if (r.show && outAfter && !r.showGulped && tl > cfg.finishShowHold) {
 			r.showGulped = true;
 			r.gulpAt = g_clock;
+		}
+		if (!r.spit && !r.toldSwallow && r.gulpAt > r.finishAt + 0.2) {   // 0.6.9k: the first swallow after it
+			r.toldSwallow = true;
+			snSend("DeepFitSN_Swallow", act, std::format("{} swallows it down.", nameOf(act)), r.finishLoads);
+		}
+		if (r.spit && outAfter && !r.toldSpit && tl > 0.3) {
+			r.toldSpit = true;
+			snSend("DeepFitSN_Spit", act, std::format("{} spits the load back out over his lip.", nameOf(act)), r.finishLoads);
 		}
 		// the gulps (DeepFit's swallow down his throat)
 		if (r.gulpsLeft > 0 && g_clock >= r.gulpNextAt && !(r.show && outAfter && tl < cfg.finishShowHold)) {
@@ -2544,13 +2798,13 @@ namespace
 			if (!emit || n <= 0)
 				return;
 			const float pp[3] = { p.x, p.y, p.z }, vv[3] = { v.x, v.y, v.z };
-			emit(act, 0, pp, vv, std::min(n, 40), rgb);
+			emit(act, 0, pp, vv, std::min(static_cast<int>(std::lround(n * r.cumThick)), 40), rgb);   // 0.6.9k: by kind
 		};
 		auto hang = [&](const NiPoint3& p, float scale, float life, float length) {
 			if (!strand)
 				return;
 			const float pp[3] = { p.x, p.y, p.z };
-			strand(act, pp, scale, life, length, rgb);
+			strand(act, pp, scale * r.cumThick, life * std::sqrt(r.cumThick), length * (2.0f - r.cumThick * 0.7f), rgb);   // thick: shorter, slower
 		};
 		const NiPoint3 lowLip = lipAt(r, { kBottomCenter });
 		const NiPoint3 chin = lowLip - r.fz * 1.6f + r.fy * 0.5f;
@@ -2583,6 +2837,9 @@ namespace
 		if (r.choke && !r.choked && g_clock >= r.chokeAt) {
 			r.choked = true;
 			r.gagAt = g_clock;
+			r.gagToldAt = g_clock;   // 0.6.9k: told as a choke, not a gag
+			snSend("DeepFitSN_Choke", act, std::format("{} chokes on {}'s load, coughing{}.", nameOf(act), giverName(r.giver),
+			                                         cfg.finishNose && r.finishLoads >= 1.0f ? " - some of it comes out of his nose" : ""), r.finishLoads);
 			r.gagK = 1.5f;
 			r.coughAt = g_clock + 0.15;
 			const NiPoint3 m = (lipAt(r, { kUpperCenter }) + lowLip) * 0.5f + r.fy * 0.3f;
@@ -3478,6 +3735,29 @@ namespace
 		std::function<void(const BSScript::Variable&)> f;
 	};
 
+	// 0.6.9k: TNG's size category for one partner (once each; -1 if TNG has none for him)
+	void askGiverSize(FormID giver)
+	{
+		{
+			std::lock_guard lk(g_sizeLock);
+			if (g_giverSize.contains(giver))
+				return;
+			g_giverSize[giver] = -2;
+		}
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		auto* a = TESForm::LookupByID<Actor>(giver);
+		if (!vm || !a) {
+			std::lock_guard lk(g_sizeLock);
+			g_giverSize[giver] = -1;
+			return;
+		}
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([giver](const BSScript::Variable& v) {
+			std::lock_guard lk(g_sizeLock);
+			const int s = v.IsInt() ? v.GetSInt() : -1;
+			g_giverSize[giver] = (s >= 0 && s <= 4) ? s : -1;
+		}));
+		vm->DispatchStaticCall("TNG_PapyrusUtil", "GetActorSize", MakeFunctionArguments(static_cast<Actor*>(a)), cb);
+	}
 	void askTng()
 	{
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
@@ -4159,7 +4439,7 @@ namespace
 		return rp;
 	}
 	// d: each vertex's move for one morph; w: how much each vertex's own move counts (near the face = more)
-	void rigidApply(const RigidPieces& rp, std::vector<NiPoint3>& d, const std::vector<float>& w)
+	void rigidApply(const RigidPieces& rp, std::vector<NiPoint3>& d, const std::vector<float>& w, float follow = 1.0f)
 	{
 		const int nv = static_cast<int>(rp.comp.size());
 		if (nv == 0 || static_cast<int>(d.size()) != nv)
@@ -4253,7 +4533,11 @@ namespace
 				double       q[3];
 				for (int a = 0; a < 3; ++a)
 					q[a] = R[a][0] * p[0] + R[a][1] * p[1] + R[a][2] * p[2] + cq[a];
-				d[i] = NiPoint3(static_cast<float>(q[0] - rp.rest[i].x), static_cast<float>(q[1] - rp.rest[i].y), static_cast<float>(q[2] - rp.rest[i].z));
+				// 0.6.9k: its root goes all the way with the skin it grows from; only the rest of it (its swing) follows less - all
+				// of it at "Solid parts follow" lagged at the root too, and a chin horn's buried root came up into his open mouth
+				const double t[3] = { cq[0] - cp[0], cq[1] - cp[1], cq[2] - cp[2] };
+				d[i] = NiPoint3(static_cast<float>(t[0] + follow * (q[0] - rp.rest[i].x - t[0])), static_cast<float>(t[1] + follow * (q[1] - rp.rest[i].y - t[1])),
+					static_cast<float>(t[2] + follow * (q[2] - rp.rest[i].z - t[2])));
 			}
 		}
 	}
@@ -4342,9 +4626,7 @@ namespace
 				mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
 			}
 			if (rigid && mx >= 1e-4f) {
-				rigidApply(rp, d, rw);
-				for (auto& q : d)
-					q = q * cfg.beardSolidFollow;   // 0.6.9j: a solid part follows less (all the way, it stood off his lip)
+				rigidApply(rp, d, rw, cfg.beardSolidFollow);   // 0.6.9j: a solid part follows less (all the way, it stood off his lip)
 				mx = 0.0f;
 				for (const auto& q : d)
 					mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
@@ -4414,9 +4696,7 @@ namespace
 					mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
 				}
 				if (rigid && mx >= 1e-3f) {
-					rigidApply(rp, d, rw);
-					for (auto& q : d)
-						q = q * cfg.beardSolidFollow;
+					rigidApply(rp, d, rw, cfg.beardSolidFollow);
 					mx = 0.0f;
 					for (const auto& q : d)
 						mx = std::max({ mx, std::fabs(q.x), std::fabs(q.y), std::fabs(q.z) });
@@ -5738,7 +6018,8 @@ namespace
 		nm->~BSLightingShaderMaterialBase();
 		RE::free(nm);
 	}
-	void tintMawOn(NiAVObject* root, const std::function<NiColor(int)>& colour, float tipA, BSTextureSet* mawTs = nullptr, BSTextureSet* tongueTs = nullptr, BSTextureSet* teethTs = nullptr)
+	void tintMawOn(NiAVObject* root, const std::function<NiColor(int)>& colour, float tipA, BSTextureSet* mawTs = nullptr, BSTextureSet* tongueTs = nullptr, BSTextureSet* teethTs = nullptr,
+		float bright = 1.0f, float wet = -1.0f)   // 0.6.9k: an NPC's own brightness (times the menu's) and wetness
 	{
 		if (!root || !(g_mawSet[0] || g_mawSet[1] || g_mawSet[2] || g_mawSet[3]))
 			return;
@@ -5787,13 +6068,13 @@ namespace
 			if (!teeth && lsp->material->GetFeature() == BSShaderMaterial::Feature::kFaceGenRGBTint)
 			{
 				const NiColor c = colour(tip ? 2 : tongue ? 1 : 0);
-				const float   k = std::clamp(Config::get().mawBright, 0.2f, 2.0f);   // 0.6.9j: brighter / darker
+				const float   k = std::clamp(Config::get().mawBright * bright, 0.1f, 3.0f);   // 0.6.9j: brighter / darker
 				static_cast<BSLightingShaderMaterialFacegenTint*>(lsp->material)->tintColor = NiColor(std::min(c.red * k, 1.0f), std::min(c.green * k, 1.0f), std::min(c.blue * k, 1.0f));
 			}
 			// 0.6.7: how wet it looks - its shine (the teeth a little less)
 			// 0.6.9: wetness 0 is no shine at all on the mouth and tongue (a little was always left - a glare with it off);
 			// the teeth keep a faint enamel sheen
-			const float w   = std::clamp(Config::get().mawWet, 0.0f, 1.0f);
+			const float w   = std::clamp(wet >= 0.0f ? wet : Config::get().mawWet, 0.0f, 1.0f);
 			auto*       mat = static_cast<BSLightingShaderMaterialBase*>(lsp->material);
 			mat->specularPower = teeth ? 30.0f + 60.0f * w * w : 20.0f + 100.0f * w * w;   // 0.6.8b: a tighter, softer shine (wetness 1 glowed white)
 			mat->specularColorScale = teeth ? 0.04f + 0.3f * w : 0.9f * w;
@@ -5818,6 +6099,8 @@ namespace
 		bool    tip = false;
 		float   tipA = 0.8f;
 		NiColor col[3];
+		float   bright = 1.0f;    // 0.6.9k: times the menu's Brightness
+		float   wet = -1.0f;      // 0.6.9k: its own wetness (below 0: the menu's)
 	};
 	std::unordered_map<TESNPC*, std::vector<BGSHeadPart*>> g_npcOrig;      // the head parts it had before
 	std::unordered_map<TESNPC*, bool>                      g_npcFaceGen;   // has a pre-made FaceGen face (looked at once)
@@ -5854,10 +6137,9 @@ namespace
 		g_npcFaceGen[face] = has;
 		return has;
 	}
-	NpcMaw npcMawFor(TESNPC* face, int kind)
+	NpcMaw randomMaw(TESNPC* face, int kind, std::uint64_t s)   // one picked for it (from the menu's ticks)
 	{
 		const auto& cfg = Config::get();
-		std::uint64_t s = faceSeed(face);
 		auto rnd = [&]() { s = mix64(s); return static_cast<float>((s >> 11) * (1.0 / 9007199254740992.0)); };
 		auto pick = [&](int mask, int n, int fallback) {   // one of the options ticked for this head
 			int on[32], c = 0;
@@ -5894,6 +6176,324 @@ namespace
 			}
 		}
 		return m;
+	}
+	// ------------------------------------------------------------------ 0.6.9k: maws chosen by hand
+	// For one NPC (the menu's "Selected NPC" page, on the NPC picked in the console - by its plugin and its ID there, not its
+	// load order) in Data/SKSE/Plugins/DeepFit_NPCs.ini; for a race (the "Race defaults" page - each race starts with one
+	// close to its lore) in DeepFit_Races.ini; named maws (presets, for anyone) in DeepFit_MawPresets.ini.
+	// An NPC gets: its own chosen maw, else its race's, else one picked for it. "Keep their own mouth": none at all
+	std::mutex                              g_npcPickLock;
+	std::unordered_map<std::string, NpcMaw> g_npcPick;      // by face
+	std::unordered_set<std::string>         g_npcOwn;       // by face: keeps its own mouth
+	std::unordered_map<std::string, NpcMaw> g_racePick;     // by race (edited in the menu)
+	std::unordered_map<std::string, std::string> g_raceLabel;
+	std::map<std::string, NpcMaw>           g_presets;      // by name
+	bool                                    g_raceOn = true;
+	bool                                    g_npcPickRead = false;
+	int                                     g_pickDirty = 0;   // 1 NPCs, 2 races, 4 presets
+	double                                  g_npcPickSaveAt = 0.0;
+	constexpr const char*                   kNpcPickFile = "Data/SKSE/Plugins/DeepFit_NPCs.ini";
+	constexpr const char*                   kRaceFile = "Data/SKSE/Plugins/DeepFit_Races.ini";
+	constexpr const char*                   kPresetFile = "Data/SKSE/Plugins/DeepFit_MawPresets.ini";
+	std::string faceKey(TESNPC* face)
+	{
+		auto* f = face->GetFile(0);
+		return f ? std::format("{}|{:06X}", f->GetFilename(), face->GetLocalFormID()) : std::format("?|{:08X}", face->GetFormID());
+	}
+	std::string raceKey(const TESRace* r)   // its editor ID, lower case, without "vampire" (a vampire Nord is a Nord)
+	{
+		std::string k = r && r->formEditorID.c_str() ? r->formEditorID.c_str() : "";
+		for (auto& c : k)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (const auto v = k.find("vampire"); v != std::string::npos)
+			k.erase(v, 7);
+		return k;
+	}
+	NpcMaw mawOf(int tongue, int teeth, int look, int mawTex, int tongueTex, std::array<float, 3> mc, std::array<float, 3> tc)
+	{
+		NpcMaw m;
+		m.tongue = tongue;
+		m.teeth = teeth;
+		m.look = look;
+		m.mawTex = mawTex;
+		m.tongueTex = tongueTex;
+		m.col[0] = NiColor(mc[0], mc[1], mc[2]);
+		m.col[1] = NiColor(tc[0], tc[1], tc[2]);
+		m.col[2] = NiColor(0.35f, 0.12f, 0.3f);
+		return m;
+	}
+	// each race's maw, as close to its lore as DeepFit's parts allow (tongue, teeth, teeth look, mouth texture, tongue
+	// texture, mouth colour, tongue colour)
+	struct LoreMaw
+	{
+		const char* key;
+		const char* label;
+		NpcMaw      m;
+	};
+	const std::vector<LoreMaw>& loreMaws()
+	{
+		static const std::vector<LoreMaw> v = {
+			// hardy, mead and cold: a plain human mouth, teeth a little stained
+			{ "nordrace", "Nord", mawOf(0, 0, 1, 7, 0, { 0.62f, 0.30f, 0.32f }, { 0.72f, 0.36f, 0.40f }) },
+			// the Empire's well-kept citizens: clean, smooth
+			{ "imperialrace", "Imperial", mawOf(0, 0, 0, 7, 2, { 0.64f, 0.32f, 0.34f }, { 0.74f, 0.38f, 0.42f }) },
+			// part elven: paler, pearly teeth
+			{ "bretonrace", "Breton", mawOf(0, 0, 7, 7, 0, { 0.70f, 0.38f, 0.40f }, { 0.80f, 0.44f, 0.48f }) },
+			// darker rose, ivory teeth
+			{ "redguardrace", "Redguard", mawOf(0, 0, 5, 7, 0, { 0.52f, 0.24f, 0.26f }, { 0.62f, 0.30f, 0.34f }) },
+			// High Elves: refined - a pointed elven tongue, pearl teeth, a pale golden mouth
+			{ "highelfrace", "High Elf", mawOf(4, 0, 7, 2, 2, { 0.74f, 0.46f, 0.38f }, { 0.82f, 0.52f, 0.46f }) },
+			// Wood Elves: the Green Pact's meat-eaters - filed teeth, bone-coloured, an earthy mouth
+			{ "woodelfrace", "Wood Elf", mawOf(4, 9, 6, 0, 1, { 0.58f, 0.30f, 0.26f }, { 0.66f, 0.34f, 0.30f }) },
+			// Dark Elves: ash-grey skin - thick jewelled teeth, a slightly purple mouth
+			{ "darkelfrace", "Dark Elf", mawOf(0, 1, 13, 0, 1, { 0.50f, 0.26f, 0.40f }, { 0.56f, 0.28f, 0.46f }) },
+			// Orcs: tusks, worn teeth, a thick tongue, a dark mouth
+			{ "orcrace", "Orc", mawOf(5, 7, 2, 1, 3, { 0.48f, 0.26f, 0.24f }, { 0.56f, 0.30f, 0.30f }) },
+			// Argonians: a forked tongue, scaled and dark blue, a reptile's pale mouth
+			{ "argonianrace", "Argonian", mawOf(2, 0, 6, 5, 4, { 0.70f, 0.52f, 0.50f }, { 0.24f, 0.28f, 0.48f }) },
+			// Khajiit: a cat's fangs and barbed (rough) tongue, a pink mouth
+			{ "khajiitrace", "Khajiit", mawOf(0, 2, 0, 0, 3, { 0.62f, 0.30f, 0.36f }, { 0.80f, 0.46f, 0.52f }) },
+		};
+		return v;
+	}
+	bool readMawLine(std::istringstream& v, NpcMaw& m)
+	{
+		int tip = 0;
+		if (!(v >> m.tongue >> m.teeth >> m.mawTex >> m.tongueTex >> m.look >> tip >> m.tipA))
+			return false;
+		m.tip = tip != 0;
+		for (auto& c : m.col)
+			v >> c.red >> c.green >> c.blue;
+		float b = 1.0f, w = -1.0f;
+		if (v >> b >> w) {
+			m.bright = std::clamp(b, 0.2f, 2.0f);
+			m.wet = std::clamp(w, -1.0f, 1.0f);
+		}
+		m.tongue = std::clamp(m.tongue, 0, 6);
+		m.teeth = std::clamp(m.teeth, 0, 9);
+		m.mawTex = std::clamp(m.mawTex, 0, 7);
+		m.tongueTex = std::clamp(m.tongueTex, 0, 7);
+		m.look = std::clamp(m.look, 0, kLooks - 1);
+		return true;
+	}
+	std::string mawLine(const NpcMaw& m)
+	{
+		std::string o = std::format("{} {} {} {} {} {} {:.3f}", m.tongue, m.teeth, m.mawTex, m.tongueTex, m.look, m.tip ? 1 : 0, m.tipA);
+		for (const auto& c : m.col)
+			o += std::format(" {:.4f} {:.4f} {:.4f}", c.red, c.green, c.blue);
+		return o + std::format(" {:.3f} {:.3f}", m.bright, m.wet);
+	}
+	void readKeyed(const char* file, const std::function<void(const std::string&, std::istringstream&)>& each)
+	{
+		std::ifstream in(file);
+		std::string   l;
+		while (std::getline(in, l)) {
+			if (!l.empty() && l.back() == '\r')
+				l.pop_back();
+			const auto eq = l.rfind('=');
+			if (l.empty() || l[0] == ';' || l[0] == '#' || eq == std::string::npos)
+				continue;
+			std::string k = l.substr(0, eq);
+			while (!k.empty() && (k.back() == ' ' || k.back() == '\t'))
+				k.pop_back();
+			std::istringstream v(l.substr(eq + 1));
+			each(k, v);
+		}
+	}
+	void npcPickRead()   // (under g_npcPickLock)
+	{
+		if (g_npcPickRead)
+			return;
+		g_npcPickRead = true;
+		readKeyed(kNpcPickFile, [](const std::string& k, std::istringstream& v) {
+			std::string w;
+			const auto  at = v.tellg();
+			if (v >> w && w == "own") {
+				g_npcOwn.insert(k);
+				return;
+			}
+			v.clear();
+			v.seekg(at);
+			NpcMaw m;
+			if (readMawLine(v, m))
+				g_npcPick[k] = m;
+		});
+		readKeyed(kRaceFile, [](const std::string& k, std::istringstream& v) {
+			if (k == "enabled") {
+				int on = 1;
+				v >> on;
+				g_raceOn = on != 0;
+				return;
+			}
+			std::string label;   // "race | label = ..."
+			std::string key = k;
+			if (const auto bar = k.find('|'); bar != std::string::npos) {
+				key = k.substr(0, bar);
+				label = k.substr(bar + 1);
+				while (!key.empty() && key.back() == ' ')
+					key.pop_back();
+				while (!label.empty() && label.front() == ' ')
+					label.erase(0, 1);
+			}
+			NpcMaw m;
+			if (readMawLine(v, m)) {
+				g_racePick[key] = m;
+				if (!label.empty())
+					g_raceLabel[key] = label;
+			}
+		});
+		readKeyed(kPresetFile, [](const std::string& k, std::istringstream& v) {
+			NpcMaw m;
+			if (readMawLine(v, m))
+				g_presets[k] = m;
+		});
+	}
+	void npcPickSave()   // (under g_npcPickLock)
+	{
+		if (g_pickDirty & 1) {
+			std::ofstream out(kNpcPickFile, std::ios::trunc);
+			out << "; DeepFit: maws chosen by hand for NPCs (the menu's Selected NPC page). One line each:\n";
+			out << "; plugin|ID = tongue teeth mouth-texture tongue-texture teeth-look tip tip-strength, mouth / tongue / tip colours (r g b, 0-1), brightness, wetness (-1: the menu's)\n";
+			out << "; plugin|ID = own  (keeps its own mouth)\n";
+			for (const auto& [k, m] : g_npcPick)
+				out << k << " = " << mawLine(m) << "\n";
+			for (const auto& k : g_npcOwn)
+				out << k << " = own\n";
+		}
+		if (g_pickDirty & 2) {
+			std::ofstream out(kRaceFile, std::ios::trunc);
+			out << "; DeepFit: each race's maw (the menu's Race defaults page) - races not here use DeepFit's own (lore) ones\n";
+			out << "enabled = " << (g_raceOn ? 1 : 0) << "\n";
+			for (const auto& [k, m] : g_racePick) {
+				const auto lb = g_raceLabel.find(k);
+				out << k << (lb != g_raceLabel.end() ? " | " + lb->second : std::string()) << " = " << mawLine(m) << "\n";
+			}
+		}
+		if (g_pickDirty & 4) {
+			std::ofstream out(kPresetFile, std::ios::trunc);
+			out << "; DeepFit: named maws (the menu's maw presets)\n";
+			for (const auto& [k, m] : g_presets)
+				out << k << " = " << mawLine(m) << "\n";
+		}
+		g_pickDirty = 0;
+	}
+	const NpcMaw* raceMawLocked(const std::string& key)   // (under g_npcPickLock) the race's maw: edited, else its lore one
+	{
+		if (auto it = g_racePick.find(key); it != g_racePick.end())
+			return &it->second;
+		for (const auto& l : loreMaws())
+			if (key == l.key)
+				return &l.m;
+		return nullptr;
+	}
+	bool npcKeepsOwn(TESNPC* face)
+	{
+		std::lock_guard lk(g_npcPickLock);
+		npcPickRead();
+		return g_npcOwn.contains(faceKey(face));
+	}
+	// where an NPC's maw comes from: 2 chosen by hand, 1 its race's, 0 picked for it
+	NpcMaw npcMawFor(TESNPC* face, int kind, int* from = nullptr)
+	{
+		const std::uint64_t seed = faceSeed(face);
+		NpcMaw              m = randomMaw(face, kind, seed);
+		int                 src = 0;
+		{
+			std::lock_guard lk(g_npcPickLock);
+			npcPickRead();
+			if (auto it = g_npcPick.find(faceKey(face)); it != g_npcPick.end()) {
+				m = it->second;
+				src = 2;
+			} else if (const NpcMaw* r = g_raceOn ? raceMawLocked(raceKey(face->GetRace())) : nullptr) {
+				const NpcMaw pick = m;
+				m = *r;
+				src = 1;
+				// each one a little different (the same every time)
+				std::uint64_t s2 = mix64(seed ^ 0x5bd1e995ull);
+				auto rnd = [&]() { s2 = mix64(s2); return static_cast<float>((s2 >> 11) * (1.0 / 9007199254740992.0)); };
+				for (auto& c : m.col) {
+					const float mx = std::max({ c.red, c.green, c.blue });
+					c = turnHue(c.red, c.green, c.blue, (rnd() - 0.5f) * 14.0f, mx * (0.92f + 0.16f * rnd()));
+				}
+				if (isVampireRace(face->GetRace()) && (Config::get().vampTeeth & ((1 << kTeethKinds) - 1)))
+					m.teeth = pick.teeth;   // vampires: the menu's vampire teeth
+			}
+		}
+		if (m.mawTex == 7 && !g_mawTex[7])
+			m.mawTex = 6;
+		if (from)
+			*from = src;
+		return m;
+	}
+	// ------------------------------------------------------------------ 0.6.9k: SkyrimNet - what a maw looks like, in words
+	// (the decorator deepfit_maw(actorUUID) - DeepFitNative.MawText; written on the game's thread, read on Papyrus's)
+	std::mutex                                g_descLock;
+	std::unordered_map<FormID, std::string>   g_mawDesc;
+	std::string colourWord(const NiColor& c)
+	{
+		const float mx = std::max({ c.red, c.green, c.blue }), mn = std::min({ c.red, c.green, c.blue });
+		const float l = (mx + mn) * 0.5f, d = mx - mn;
+		if (d < 0.06f)
+			return l < 0.2f ? "black" : l < 0.45f ? "dark grey" : l < 0.75f ? "grey" : "pale grey";
+		float h;
+		if (mx == c.red)
+			h = 60.0f * std::fmod((c.green - c.blue) / d, 6.0f);
+		else if (mx == c.green)
+			h = 60.0f * ((c.blue - c.red) / d + 2.0f);
+		else
+			h = 60.0f * ((c.red - c.green) / d + 4.0f);
+		if (h < 0.0f)
+			h += 360.0f;
+		const float sat = d / std::max(1e-4f, 1.0f - std::fabs(2.0f * l - 1.0f));
+		std::string n = h < 12 ? "red" : h < 35 ? "orange-red" : h < 50 ? "amber" : h < 70 ? "yellow" : h < 160 ? "green" : h < 200 ? "teal" : h < 250 ? "blue" : h < 290 ? "violet" : h < 330 ? "purple" : h < 350 ? "pink" : "red";
+		if ((n == "red" || n == "orange-red") && l > 0.45f && sat < 0.75f)
+			n = "pink";
+		if (n == "amber" && l > 0.45f)
+			n = "golden";
+		std::string pre = l < 0.3f ? "dark " : l > 0.62f ? "pale " : "";
+		if (sat < 0.35f && pre.empty())
+			pre = "dusky ";
+		return pre + n;
+	}
+	std::string mawDescribe(const NpcMaw& m, int kind)
+	{
+		static const char* const tongue[7] = { "an ordinary", "a long", "a forked", "a broad, flat", "a pointed", "a thick", "a long, thin, deeply forked serpent's" };
+		static const char* const tTex[8] = { "", "velvety", "smooth", "rough, barbed", "scaled", "ridged", "two-toned", "hard-scaled" };
+		static const char* const teeth[10] = { "sharp", "thick, sturdy", "long-fanged", "double-fanged", "brutal, jagged", "rows of serrated shark", "serpent-fanged", "tusked", "heavy werewolf", "filed, pointed" };
+		static const char* const look[kLooks] = { "clean", "slightly stained", "worn and chipped", "gold-capped", "gappy", "ivory", "bone-coloured", "pearly white", "nicotine-yellow", "rotten", "bloodstained", "glossy black", "silver-capped", "jewelled", "tribal-etched", "glowing-tipped", "venom-green" };
+		static const char* const mTex[8] = { "", "ribbed", "soft", "pebbled", "veined", "reptilian", "draconic, ridged", "human-like" };
+		const auto  clamp = [](int v, int n) { return std::clamp(v, 0, n - 1); };
+		std::string t = std::string(tongue[clamp(m.tongue, 7)]) + " " + colourWord(m.col[1]);
+		if (*tTex[clamp(m.tongueTex, 8)])
+			t += std::string(", ") + tTex[clamp(m.tongueTex, 8)];
+		t += " tongue";
+		if (m.tip)
+			t += " fading to " + colourWord(m.col[2]) + " at the tip";
+		std::string mouth = colourWord(m.col[0]);
+		if (*mTex[clamp(m.mawTex, 8)])
+			mouth = std::string(mTex[clamp(m.mawTex, 8)]) + ", " + mouth;
+		const int tv = clamp(m.teeth, 10);
+		// (as made: an Argonian's are sharp, a Khajiit's a cat's, a human's plain)
+		const char*       t0 = tv ? teeth[tv] : kind == 0 ? "sharp" : kind == 3 ? "cat's" : "";
+		const std::string tt = tv == 5 ? std::format("{} teeth ({})", teeth[tv], look[clamp(m.look, kLooks)]) :
+		                                 std::format("{}{}{} teeth", look[clamp(m.look, kLooks)], *t0 ? " " : "", t0);
+		return std::format("The inside of {} mouth is {}, with {} and {}.", kind == 2 ? "her" : "his", mouth, t, tt);
+	}
+	void setMawDesc(FormID id, std::string text)
+	{
+		std::lock_guard lk(g_descLock);
+		if (text.empty())
+			g_mawDesc.erase(id);
+		else
+			g_mawDesc[id] = std::move(text);
+	}
+	std::string SNMawText(RE::StaticFunctionTag*, RE::Actor* a)
+	{
+		if (!a)
+			return {};
+		std::lock_guard lk(g_descLock);
+		auto it = g_mawDesc.find(a->GetFormID());
+		return it == g_mawDesc.end() ? std::string{} : it->second;
 	}
 	// its maw on (or its own mouth back); true = its head parts changed
 	bool applyNpcMaw(TESNPC* face, int kind, const NpcMaw* m)
@@ -6033,6 +6633,17 @@ namespace
 			if (on && hasFaceGen(face))
 				continue;
 			const NpcMaw m = npcMawFor(face, kind);
+			const bool   own = on && npcKeepsOwn(face);   // 0.6.9k: "Keep their own mouth"
+			setMawDesc(actor->GetFormID(), on && !own ? mawDescribe(m, kind) : std::string());   // 0.6.9k: SkyrimNet
+			if (own) {
+				if (applyNpcMaw(face, kind, nullptr) && resets < 2) {
+					++resets;
+					g_npcBuilt.erase(actor->GetFormID());
+					g_npcShown.erase(actor->GetFormID());
+					actor->DoReset3D(false);
+				}
+				continue;
+			}
 			if (on)
 				allowMawRace(actor->GetRace());
 			bool changed = applyNpcMaw(face, kind, on ? &m : nullptr);
@@ -6059,13 +6670,150 @@ namespace
 			if (on) {
 				g_npcBuilt[actor->GetFormID()] = root;
 				const bool tx = mawTexFound();   // its own textures, on its geometry only
-				tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look));
+				tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look), m.bright, m.wet);
 			}
 		}
 		if (!on && g_npcOrig.empty()) {
 			g_npcBuilt.clear();
 		}
 		g_npcWasOn = on || !g_npcOrig.empty();
+	}
+	// 0.6.9k: the NPC picked in the console, looked at on the game's thread for the menu
+	std::mutex           g_selLock;
+	DeepFit::SelectedNpc g_sel;
+	double               g_selAt = -1e9;
+	std::string          g_rerollKey;   // (under g_selLock) the menu's "Re-roll"
+	DeepFit::NpcMawChoice choiceOf(const NpcMaw& m)
+	{
+		DeepFit::NpcMawChoice c;
+		c.tongue = m.tongue;
+		c.teeth = m.teeth;
+		c.mawTex = m.mawTex;
+		c.tongueTex = m.tongueTex;
+		c.look = m.look;
+		c.tip = m.tip;
+		c.tipA = m.tipA;
+		c.bright = m.bright;
+		c.wet = m.wet;
+		for (int p = 0; p < 3; ++p) {
+			c.col[p][0] = m.col[p].red;
+			c.col[p][1] = m.col[p].green;
+			c.col[p][2] = m.col[p].blue;
+		}
+		return c;
+	}
+	NpcMaw mawOfChoice(const DeepFit::NpcMawChoice& c)
+	{
+		NpcMaw m;
+		m.tongue = std::clamp(c.tongue, 0, 6);
+		m.teeth = std::clamp(c.teeth, 0, 9);
+		m.mawTex = std::clamp(c.mawTex, 0, 7);
+		m.tongueTex = std::clamp(c.tongueTex, 0, 7);
+		m.look = std::clamp(c.look, 0, kLooks - 1);
+		m.tip = c.tip;
+		m.tipA = std::clamp(c.tipA, 0.0f, 1.0f);
+		m.bright = std::clamp(c.bright, 0.2f, 2.0f);
+		m.wet = std::clamp(c.wet, -1.0f, 1.0f);
+		for (int p = 0; p < 3; ++p)
+			m.col[p] = NiColor(std::clamp(c.col[p][0], 0.0f, 1.0f), std::clamp(c.col[p][1], 0.0f, 1.0f), std::clamp(c.col[p][2], 0.0f, 1.0f));
+		return m;
+	}
+	void pickChanged(int what)   // (under g_npcPickLock) written a second after the last change; NPCs looked at again
+	{
+		g_pickDirty |= what;
+		g_npcPickSaveAt = g_clock;
+		g_npcRedo = true;
+	}
+	void updateSelectedNpc()
+	{
+		{   // the hand-picked maws written (a second after the last change - not every frame of a colour drag)
+			std::lock_guard lk(g_npcPickLock);
+			if (g_pickDirty && g_clock - g_npcPickSaveAt > 1.0)
+				npcPickSave();
+		}
+		if (g_clock - g_selAt < 0.25)
+			return;
+		g_selAt = g_clock;
+		const auto& cfg = Config::get();
+		if (auto* pc = PlayerCharacter::GetSingleton()) {   // 0.6.9k: the player's maw in words (SkyrimNet)
+			auto*     pb = pc->GetActorBase();
+			auto*     pf = pb ? pb->GetRootFaceNPC() : nullptr;
+			const int pk = pf ? mawKind(pf) : -1;
+			std::string d;
+			if (cfg.mawOn && pk >= 0 && mawFound(pk)) {
+				NpcMaw pm;
+				pm.tongue = cfg.mawTongue;
+				pm.teeth = cfg.mawTeeth;
+				pm.look = cfg.teethLook;
+				pm.mawTex = cfg.mawStyle;
+				pm.tongueTex = cfg.mawTongueTex;
+				pm.tip = cfg.tipOn;
+				for (int p = 0; p < 3; ++p)
+					pm.col[p] = mawColour(pb, p);
+				d = mawDescribe(pm, pk);
+			}
+			setMawDesc(pc->GetFormID(), d);
+		}
+		DeepFit::SelectedNpc s;
+		auto                 ref = RE::Console::GetSelectedRef();
+		auto*                actor = ref ? ref->As<Actor>() : nullptr;
+		s.any = static_cast<bool>(ref);
+		if (!ref) {
+		} else if (!actor) {
+			s.name = ref->GetName() ? ref->GetName() : "";
+			s.why = "That is not a character.";
+		} else if (actor->IsPlayerRef()) {
+			s.name = actor->GetName() ? actor->GetName() : "";
+			s.why = "That is you - your own maw is on the Mouth colour page.";
+		} else {
+			s.name = actor->GetName() ? actor->GetName() : "";
+			auto* base = actor->GetActorBase();
+			auto* face = base ? base->GetRootFaceNPC() : nullptr;
+			const int  kind = face ? mawKind(face) : -1;
+			const bool male = face && face->GetSex() == SEX::kMale;
+			if (face && face->GetRace()) {
+				auto* r = face->GetRace();
+				s.raceKey = raceKey(r);
+				s.race = r->GetFullName() && *r->GetFullName() ? r->GetFullName() : (r->formEditorID.c_str() ? r->formEditorID.c_str() : "");
+			}
+			if (!face)
+				s.why = "No face found.";
+			else if (kind < 0 || (kind == 2 ? male : !male))
+				s.why = "His head is not one DeepFit has a maw for (High Poly Head Argonian, human and Khajiit men, human women).";
+			else if (!mawFound(kind))
+				s.why = "DeepFit's maw for this head is not installed (DeepFit.esp, or its meshes).";
+			else if (hasFaceGen(face))
+				s.why = "A pre-made (FaceGen) face - it keeps its own mouth.";
+			else if (!(cfg.npcMaws && cfg.mawOn))
+				s.why = "NPCs' maws are off (\"Use DeepFit's maw\" and \"NPCs get maws too\" on the Mouth colour page).";
+			else {
+				s.ok = true;
+				s.kind = kind;
+				s.key = faceKey(face);
+				bool reroll = false;
+				{
+					std::lock_guard lk(g_selLock);
+					if (!g_rerollKey.empty() && g_rerollKey == s.key) {
+						reroll = true;
+						g_rerollKey.clear();
+					}
+				}
+				if (reroll) {   // a new one picked for it, kept as chosen by hand
+					const NpcMaw m = randomMaw(face, kind, mix64(faceSeed(face) ^ static_cast<std::uint64_t>(g_clock * 1000.0)));
+					std::lock_guard lk(g_npcPickLock);
+					g_npcPick[s.key] = m;
+					pickChanged(1);
+				}
+				const NpcMaw m = npcMawFor(face, kind, &s.from);
+				{
+					std::lock_guard lk(g_npcPickLock);
+					s.own = g_npcOwn.contains(s.key);
+				}
+				s.cur = choiceOf(m);
+			}
+		}
+		std::lock_guard lk(g_selLock);
+		g_sel = s;
 	}
 	// 0.6.8b (DebugLog): every part of his face as the game built it - where it is, whether it is drawn, its first bones and textures.
 	// (a woman's maw was not drawn at all: this says whether it is missing, hidden, or somewhere else)
@@ -6194,6 +6942,149 @@ namespace
 }
 
 void DeepFit::RequestMawUpdate() { g_mawDirty = true; g_npcRedo = true; }
+DeepFit::SelectedNpc DeepFit::GetSelectedNpc()
+{
+	std::lock_guard lk(g_selLock);
+	return g_sel;
+}
+namespace
+{
+	void selAgain()
+	{
+		std::lock_guard lk(g_selLock);
+		g_selAt = -1e9;   // looked at again next frame
+	}
+}
+void DeepFit::SetSelectedNpcMaw(const std::string& a_key, const NpcMawChoice* a_choice)
+{
+	if (a_key.empty())
+		return;
+	{
+		std::lock_guard lk(g_npcPickLock);
+		npcPickRead();
+		if (a_choice)
+			g_npcPick[a_key] = mawOfChoice(*a_choice);
+		else
+			g_npcPick.erase(a_key);
+		pickChanged(1);
+	}
+	selAgain();
+}
+void DeepFit::SetSelectedNpcOwn(const std::string& a_key, bool a_own)
+{
+	if (a_key.empty())
+		return;
+	{
+		std::lock_guard lk(g_npcPickLock);
+		npcPickRead();
+		if (a_own)
+			g_npcOwn.insert(a_key);
+		else
+			g_npcOwn.erase(a_key);
+		pickChanged(1);
+	}
+	selAgain();
+}
+void DeepFit::RerollSelectedNpc(const std::string& a_key)
+{
+	std::lock_guard lk(g_selLock);
+	g_rerollKey = a_key;
+	g_selAt = -1e9;
+}
+std::vector<DeepFit::RaceMaw> DeepFit::GetRaceMaws()
+{
+	std::vector<RaceMaw> out;
+	std::lock_guard      lk(g_npcPickLock);
+	npcPickRead();
+	for (const auto& l : loreMaws()) {
+		RaceMaw r;
+		r.key = l.key;
+		r.label = l.label;
+		r.lore = true;
+		r.edited = g_racePick.contains(r.key);
+		r.c = choiceOf(*raceMawLocked(r.key));
+		out.push_back(r);
+	}
+	for (const auto& [k, m] : g_racePick) {
+		if (std::any_of(out.begin(), out.end(), [&](const RaceMaw& x) { return x.key == k; }))
+			continue;
+		RaceMaw r;
+		r.key = k;
+		const auto lb = g_raceLabel.find(k);
+		r.label = lb != g_raceLabel.end() ? lb->second : k;
+		r.edited = true;
+		r.c = choiceOf(m);
+		out.push_back(r);
+	}
+	return out;
+}
+void DeepFit::SetRaceMaw(const std::string& a_key, const std::string& a_label, const NpcMawChoice* a_choice)
+{
+	if (a_key.empty())
+		return;
+	std::lock_guard lk(g_npcPickLock);
+	npcPickRead();
+	if (a_choice) {
+		g_racePick[a_key] = mawOfChoice(*a_choice);
+		if (!a_label.empty())
+			g_raceLabel[a_key] = a_label;
+	} else {
+		g_racePick.erase(a_key);
+		g_raceLabel.erase(a_key);
+	}
+	pickChanged(2);
+}
+bool DeepFit::RaceMawsOn()
+{
+	std::lock_guard lk(g_npcPickLock);
+	npcPickRead();
+	return g_raceOn;
+}
+void DeepFit::SetRaceMawsOn(bool a_on)
+{
+	std::lock_guard lk(g_npcPickLock);
+	npcPickRead();
+	g_raceOn = a_on;
+	pickChanged(2);
+}
+std::vector<std::string> DeepFit::MawPresetNames()
+{
+	std::vector<std::string> out;
+	std::lock_guard          lk(g_npcPickLock);
+	npcPickRead();
+	for (const auto& [k, m] : g_presets)
+		out.push_back(k);
+	return out;
+}
+bool DeepFit::GetMawPreset(const std::string& a_name, NpcMawChoice& a_out)
+{
+	std::lock_guard lk(g_npcPickLock);
+	npcPickRead();
+	auto it = g_presets.find(a_name);
+	if (it == g_presets.end())
+		return false;
+	a_out = choiceOf(it->second);
+	return true;
+}
+void DeepFit::SetMawPreset(const std::string& a_name, const NpcMawChoice* a_choice)
+{
+	std::string n = a_name;
+	std::erase(n, '=');
+	while (!n.empty() && n.back() == ' ')
+		n.pop_back();
+	while (!n.empty() && n.front() == ' ')
+		n.erase(0, 1);
+	if (n.empty() || n[0] == ';' || n[0] == '#')
+		return;
+	std::lock_guard lk(g_npcPickLock);
+	npcPickRead();
+	if (a_choice)
+		g_presets[n] = mawOfChoice(*a_choice);
+	else
+		g_presets.erase(n);
+	g_pickDirty |= 4;
+	g_npcPickSaveAt = g_clock - 2.0;   // (written next frame)
+}
 
 // 0.6.6: the static beard parts DeepFit made an expression .tri for (StaticBeards.txt) - named in their head parts now, before
 // any face is built, so the game animates them
@@ -6380,6 +7271,7 @@ void DeepFit::OnFrame(float delta)
 	if (!g_gameLoading.load()) {   // 0.6.9c: not while a save loads
 		updateMaw();   // 0.6.5
 		updateNpcMaws();   // 0.6.8
+		updateSelectedNpc();   // 0.6.9k
 	}
 	// collect loaded actors
 	std::vector<Actor*> actors;
@@ -6524,6 +7416,41 @@ void DeepFit::OnFrame(float delta)
 		}
 		droolFor(*r, recv, delta);   // 0.6.9g
 		finishFor(*r, recv, delta);   // 0.6.9h
+		// 0.6.9k: told (SkyrimNet): a gag; the first time it goes down his throat (again after a minute out)
+		if (r->gagAt > r->gagToldAt && g_clock - r->gagAt < 0.5) {
+			r->gagToldAt = r->gagAt;
+			if (r->full)
+				++r->gagsIn;
+			if (g_clock - r->deepToldAt > 2.0)   // (not the same moment as "down his throat")
+				snSend("DeepFitSN_Gag", recv, std::format("{} gags on {}.", nameOf(recv), shaftOf(r->giver)), r->gagK);
+		}
+		if (r->stretchT > 1.5f && g_clock - r->stretchToldAt > 120.0) {   // his lips stretched wide round it
+			r->stretchToldAt = g_clock;
+			snSend("DeepFitSN_Stretch", recv, r->stretchKnot ? std::format("{}'s lips are stretched wide round {}'s knot.", nameOf(recv), giverName(r->giver)) :
+			                                                   std::format("{}'s lips are stretched wide round {}.", nameOf(recv), shaftOf(r->giver)), r->stretchKnot ? 2.0f : 1.0f);
+		}
+		// 0.6.9k: the knot tie ends - it pops free of his lips
+		if (r->tied && g_clock >= r->tieUntil) {
+			r->tied = false;
+			r->gagAt = g_clock;
+			r->gagK = 1.2f;
+			r->gagToldAt = g_clock;
+			snSend("DeepFitSN_KnotPop", recv, std::format("{}'s knot pops free of {}'s lips with a wet gasp.", giverName(r->giver), nameOf(recv)), 1.0f);
+		}
+		bellyFor(*r, recv, delta);
+		// pulled off after a long or hard go: gasping for breath, lips wet and swollen
+		if (!r->full && r->leftAt > r->breathToldAt && g_clock - r->leftAt > 0.3 && g_clock - r->leftAt < 2.0 && g_clock - r->breathToldAt > 120.0) {
+			const float in = static_cast<float>(r->leftAt - r->inAt);
+			if (r->inAt > 0.0 && (in > 25.0f || r->deepT > 8.0f || r->gagsIn >= 3)) {
+				r->breathToldAt = g_clock;
+				snSend("DeepFitSN_Breathless", recv, std::format("{} pulls off {} gasping for breath, his lips wet and swollen{}.", nameOf(recv), giverName(r->giver),
+				                                               r->gagsIn >= 3 ? " and his eyes watering" : ""), in);
+			}
+		}
+		if (r->full && r->depthK > 0.75f && g_clock - r->deepToldAt > 90.0) {   // (at most every minute and a half)
+			r->deepToldAt = g_clock;
+			snSend("DeepFitSN_Deep", recv, std::format("{} takes {} all the way down his throat.", nameOf(recv), shaftOf(r->giver)), r->depthK);
+		}
 		if (r->bones[kUpperCenter].valid && r->bones[kBottomCenter].valid && r->bones[kUpperCenter].node && r->bones[kBottomCenter].node) {
 			std::lock_guard lk(g_mouthFrameLock);
 			g_mouthFrames[recv->GetFormID()] = MouthFrame{ (r->bones[kUpperCenter].node->world.translate + r->bones[kBottomCenter].node->world.translate) * 0.5f, r->fy, r->fz, g_clock };
@@ -6682,8 +7609,52 @@ void DeepFit::AddHumanMouth()
 }
 
 // 0.6.9c: a save starts / finishes loading (main.cpp's SKSE messages)
+// 0.6.9k: DeepFitNative.MawText(Actor) - and SkyrimNet's decorator deepfit_maw(actorUUID) on it
+bool DeepFit::RegisterPapyrus(RE::BSScript::IVirtualMachine* a_vm)
+{
+	if (!a_vm)
+		return false;
+	a_vm->RegisterFunction("MawText", "DeepFitNative", SNMawText);
+	return true;
+}
+namespace
+{
+	std::atomic<int> g_snState{ 0 };   // 0 not tried, 1 asked, 2 no SkyrimNet
+	void registerSkyrimNet()
+	{
+		if (!GetModuleHandle(L"SkyrimNet.dll")) {
+			g_snState = 2;
+			return;
+		}
+		if (auto* tasks = SKSE::GetTaskInterface())
+			tasks->AddTask([]() {
+				auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+				if (!vm)
+					return;
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+				vm->DispatchStaticCall("SkyrimNetApi", "RegisterDecorator",
+					RE::MakeFunctionArguments(RE::BSFixedString("deepfit_maw"), RE::BSFixedString("DeepFitNative"), RE::BSFixedString("MawText")), cb);
+				g_snState = 1;
+				logs::info("DeepFit: SkyrimNet - decorator deepfit_maw asked for (DeepFitNative.MawText)");
+			});
+	}
+}
+bool DeepFit::MncFound() { return mncOn(); }
+std::string DeepFit::SkyrimNetText()
+{
+	switch (g_snState.load()) {
+	case 1:
+		return "SkyrimNet: NPCs can read what DeepFit maws look like - {{ deepfit_maw(actorUUID) }} (needs Scripts\\DeepFitNative.pex).";
+	case 2:
+		return "SkyrimNet is not installed.";
+	default:
+		return "SkyrimNet: asked for once a save is loaded.";
+	}
+}
 void DeepFit::OnGameLoad(bool a_starting)
 {
+	if (!a_starting)
+		registerSkyrimNet();   // 0.6.9k
 	g_gameLoading.store(a_starting);
 	if (a_starting) {
 		g_mawRegenAt = -1;
