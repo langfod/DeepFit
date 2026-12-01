@@ -3885,7 +3885,13 @@ namespace
 			return -1;
 		int ok = 0;
 		BSTSmartPointer<BSScript::ObjectTypeInfo> info;
-		if (vm->GetScriptObjectTypeNoLoad1(BSFixedString(cls), info) && info) {
+		// 1.1.2: the "no load" look-up only finds a script something has already used - MFEE's script is used by DeepFit
+		// alone, so it was never loaded yet, "not found" for good, and no mouth morph was sent at all. Load it like the call
+		// itself would (a script that isn't installed still just answers "not there")
+		bool have = vm->GetScriptObjectTypeNoLoad1(BSFixedString(cls), info) && info;
+		if (!have)
+			have = vm->GetScriptObjectType1(BSFixedString(cls), info) && info;
+		if (have) {
 			auto* f = info->GetGlobalFuncIter();
 			for (std::uint32_t i = 0; f && i < info->GetNumGlobalFuncs(); ++i) {
 				auto* fn = f[i].func.get();
