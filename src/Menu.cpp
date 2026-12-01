@@ -412,11 +412,11 @@ namespace DeepFit::Menu
 			ImGuiMCP::PushID(fem ? "presets_f" : "presets_m");
 			ImGuiMCP::Text("%s", T("Built in:"));
 			ImGuiMCP::SameLine();
-			if (ImGuiMCP::Button(T("Subtle"))) { Preset(c, 0); ch = true; }
+			if (ImGuiMCP::Button(T("Subtle"))) { Builtin(c, 0); ch = true; }   // 0.6.9q: a head profile's own defaults
 			ImGuiMCP::SameLine();
-			if (ImGuiMCP::Button(T("Default"))) { Preset(c, 1); ch = true; }
+			if (ImGuiMCP::Button(T("Default"))) { Builtin(c, 1); ch = true; }   // 0.6.9q: a head profile's own defaults
 			ImGuiMCP::SameLine();
-			if (ImGuiMCP::Button(T("Extreme"))) { Preset(c, 2); ch = true; }
+			if (ImGuiMCP::Button(T("Extreme"))) { Builtin(c, 2); ch = true; }   // 0.6.9q: a head profile's own defaults
 			Help("Sets the mouth, lips, cheeks, throat, swallow / gag, face and lip-drag sliders together - Default is the tuned set, Subtle softer, Extreme stronger. Fine-tune them below afterwards. Teeth placement and what DeepFit reads are left as they are.");
 			static std::vector<std::string> files[2];
 			static bool                     looked[2] = { false, false };
@@ -1550,9 +1550,41 @@ namespace DeepFit::Menu
 			}
 
 			Section("Presets");
-			ImGuiMCP::Text("%s", T("Men's heads"));
-			if (PresetsFor(c, false))
-				ch = true;
+			{   // 0.6.9q: for any head - the men's (human) or a head profile (the women's heads among them)
+				static int pick = -1;
+				auto&      heads = Heads::All();
+				if (pick >= static_cast<int>(heads.size()) || (pick >= 0 && heads[pick].hidden))
+					pick = -1;
+				auto label = [&](int i) {
+					if (i < 0)
+						return std::string(T("Men's heads (human)"));
+					const auto& h = heads[i];
+					return h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string());
+				};
+				const std::string curLabel = label(pick);
+				ImGuiMCP::SetNextItemWidth(260.0f);
+				if (ImGuiMCP::BeginCombo(T("Head"), curLabel.c_str())) {
+					for (int i = -1; i < static_cast<int>(heads.size()); ++i) {
+						if (i >= 0 && heads[i].hidden)
+							continue;
+						const std::string l = label(i) + "##ph" + std::to_string(i);
+						if (ImGuiMCP::Selectable(l.c_str(), pick == i))
+							pick = i;
+					}
+					ImGuiMCP::EndCombo();
+				}
+				Help("Which head the presets below are for: the men's (human) heads, or one of the head profiles - the women's heads and the beast races. Default is that head's own defaults (as shipped); Subtle and Extreme the same steps softer and stronger.");
+				if (pick < 0) {
+					if (PresetsFor(c, false))
+						ch = true;
+				} else {
+					auto& h = heads[pick];
+					ImGuiMCP::PushID(2000 + pick);
+					if (PresetsFor(h.cfg, h.sex == 1))
+						h.cfg.save();
+					ImGuiMCP::PopID();
+				}
+			}
 			// (0.6.6: the general women's presets are not shown - see Page)
 
 			Section("Schlong shapes");

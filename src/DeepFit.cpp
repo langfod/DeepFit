@@ -222,6 +222,7 @@ namespace
 		// 0.4.0: how he moves in the mouth (lip drag, the face, gag / gulp by themselves, the mouth after he pulls out)
 		bool                  full = false;          // the shaft in his mouth this frame
 		float                 depthPrev = -1.0f, vel = 0.0f, drag = 0.0f, dragWant = 0.0f, depthK = 0.0f;
+		float                 faceDepthPeak = 0.0f;   // 0.6.9q: the depth the eyes / brows follow - its peaks, let go of slowly
 		float                 faceEyesCur = 0.0f, faceBrowsCur = 0.0f;   // 0.6.4: the eyes / brows eased (not every stroke)
 		bool                  wasIn = false, recoverGulped = true;
 		double                leftAt = -1e9, extAt = -1e9;   // when it left his mouth; Anatomica's last gag / gulp
@@ -3028,16 +3029,19 @@ namespace
 				const float  gag = (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) ? std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * std::min(r.gagK, 1.0f) : 0.0f;
 				// 0.6.4: eased over about half a second - following the depth stroke by stroke, the eyelids fluttered
 				// open and shut with every thrust (the eyes "twitched"); a gag still shuts them quickly
+				// 0.6.9q: they follow the strokes' peaks (let go of over about four seconds), not each stroke - eased toward
+				// the depth itself they still half-opened and shut again with every thrust (a small twitch)
+				r.faceDepthPeak = std::max(std::clamp(r.depthK, 0.0f, 1.0f), r.faceDepthPeak - delta * 0.25f);
 				const float ease = 1.0f - std::exp(-delta * 2.0f);
-				r.faceEyesCur += (std::clamp(cfg.faceEyes * r.depthK, 0.0f, 1.0f) - r.faceEyesCur) * ease;
-				r.faceBrowsCur += (std::clamp(cfg.faceBrows * r.depthK, 0.0f, 1.0f) - r.faceBrowsCur) * ease;
+				r.faceEyesCur += (std::clamp(cfg.faceEyes * r.faceDepthPeak, 0.0f, 1.0f) - r.faceEyesCur) * ease;
+				r.faceBrowsCur += (std::clamp(cfg.faceBrows * r.faceDepthPeak, 0.0f, 1.0f) - r.faceBrowsCur) * ease;
 				float        eyes = std::clamp(r.faceEyesCur + cfg.faceGag * gag, 0.0f, 1.0f);
 				// 0.6.9i: after a deep finish his eyes squeeze shut, then he blinks them open
 				if (const double tf = g_clock - r.finishAt; Config::get().finishEyes && r.finishDeep && tf >= 0.0 && tf < 3.5) {
 					if (tf < 1.3)
 						eyes = 1.0f;
 					else
-						eyes = std::max(eyes, std::sin(static_cast<float>(tf - 1.3) * 13.0f) > 0.2f ? 0.9f : 0.15f);
+						eyes = std::max(eyes, 0.15f + 0.75f * std::max(0.0f, std::sin(static_cast<float>(tf - 1.3) * 6.0f)) * static_cast<float>((3.5 - tf) / 2.2));   // 0.6.9q: slow blinks, fading (was a hard flicker)
 				}
 				fw.want[0] = fw.want[1] = eyes;                                                       // blink left / right
 				fw.want[4] = fw.want[5] = std::clamp(cfg.faceGag * gag * 0.8f, 0.0f, 1.0f);           // brows in
