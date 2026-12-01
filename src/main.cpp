@@ -14,8 +14,8 @@ namespace
 		auto path = *dir / "DeepFit.log";
 		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), true);
 		auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
-		log->set_level(spdlog::level::info);
-		log->flush_on(spdlog::level::info);
+		log->set_level(spdlog::level::trace);
+		log->flush_on(spdlog::level::debug);
 		spdlog::set_default_logger(std::move(log));
 		// pattern: [2024-01-01 12:00:00.000] [threadid#] [log_level] [sourcefile.cpp:123] Log message
     	spdlog::set_pattern("[%Y-%m-%d %T.%e] [%t] [%l] [%s:%#] %v");
