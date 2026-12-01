@@ -12,14 +12,21 @@ jobs:
           xmake-version: latest
       - name: Get CommonLibSSE-NG (alandtse, v14.0.0)
         shell: pwsh
-        run: |
-          git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
-          # build it from source with our options (VR off) rather than its all-runtimes prebuilt package
-          git -C extern/commonlibsse-ng tag -d v14.0.0
+        run: git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
+      # CommonLibSSE-NG downloads its own all-runtimes prebuilt (VR on) whenever GITHUB_ACTIONS is set - cleared here so it
+      # is built from source with DeepFit's settings (VR off)
       - name: Configure
-        run: xmake f -y -m releasedbg --skyrim_vr=n
+        shell: pwsh
+        run: |
+          Remove-Item Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
+          Remove-Item Env:COMMONLIB_PREBUILT -ErrorAction SilentlyContinue
+          xmake f -y -m releasedbg --skyrim_vr=n
       - name: Build
-        run: xmake build -y -v DeepFit
+        shell: pwsh
+        run: |
+          Remove-Item Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
+          Remove-Item Env:COMMONLIB_PREBUILT -ErrorAction SilentlyContinue
+          xmake build -y -v DeepFit
       - name: Collect
         shell: pwsh
         run: |
