@@ -4844,7 +4844,9 @@ namespace
 		// every other read): a .tri made then has none of the lip bones' morphs, and the file went back and forth between
 		// the two each time - whichever was there at the game start was the one used (a beard that stayed shut over his
 		// mouth). Not written until his face's bones are there
-		if (cfg.beardBones && hb.weighted == 0 && r.found > 0) {
+		// 1.1.3: not on a face DeepFit moves through rig morphs (the game's own head with a pre-made face) - it never has
+		// bones of DeepFit's, so its beards waited for ever and never followed. Its rig morphs carry the bones' part
+		if (cfg.beardBones && hb.weighted == 0 && r.found > 0 && (r.rig.empty() || hb.rigMorph.empty())) {
 			b.state = "waiting for his face's bones";
 			return;
 		}
