@@ -90,7 +90,9 @@ namespace
 	// the lips were pushed out of it (the moustache sank into the upper lip, the chin beard into the lower). Each lip bone
 	// also gets two morphs in the beard's .tri - the beard over it moved 1 unit out along the bone's push (P) and in (N),
 	// scaled to kBeardBoneUnits at 100 - and DeepFit sets them as the bone moves
-	constexpr float kBeardBoneUnits = 5.0f;
+	// 0.6.9o: 20 (was 5) - a jaw DeepFit drops further than 5 units (Jaw drop 11 in a scene) left the beard behind at 5:
+	// chin horns stopped following halfway and their roots showed in his open mouth
+	constexpr float kBeardBoneUnits = 20.0f;
 	const std::string& beardBoneName(int a_spec, bool a_in)
 	{
 		static std::vector<std::string> names = [] {
@@ -5334,6 +5336,9 @@ namespace
 			g_beardForce = false;   // 0.6.4: the button's hand-over done
 	}
 
+	bool        beardHidden(const std::string& face, const char* beard);   // 0.6.9p
+	std::string beardFaceKey(Actor* act);
+	void        hiddenBeardMeshes(Actor* act, std::vector<std::string>& out);
 	void beardsFor(Receiver& r, Actor* act, float delta)
 	{
 		const auto& cfg = Config::get();
@@ -5382,12 +5387,15 @@ namespace
 					findBeards(r, act, root);
 			}
 		}
+		std::vector<std::string> hidden;   // 0.6.9p: beards hidden one by one (the menu)
+		hiddenBeardMeshes(act, hidden);
 		for (auto& b : r.beards) {
 			if (!b.geo)
 				continue;
-			if (shave != b.culled) {
-				b.geo->SetAppCulled(shave);
-				b.culled = shave;
+			const bool want = shave || std::find(hidden.begin(), hidden.end(), b.name) != hidden.end();
+			if (want != b.culled) {
+				b.geo->SetAppCulled(want);
+				b.culled = want;
 			}
 		}
 	}
@@ -6422,6 +6430,88 @@ namespace
 		auto* f = face->GetFile(0);
 		return f ? std::format("{}|{:06X}", f->GetFilename(), face->GetLocalFormID()) : std::format("?|{:08X}", face->GetFormID());
 	}
+	// ------------------------------------------------------------------ 0.6.9p: beards hidden one by one
+	// "faceKey#beard editor ID" - that beard (and its extra parts) hidden on that character only; his other beards stay
+	std::mutex                      g_beardHideLock;
+	std::unordered_set<std::string> g_beardHide;
+	bool                            g_beardHideRead = false;
+	constexpr const char*           kBeardHideFile = "Data/SKSE/Plugins/DeepFit_HiddenBeards.ini";
+	void beardHideRead()   // (under g_beardHideLock)
+	{
+		if (g_beardHideRead)
+			return;
+		g_beardHideRead = true;
+		std::ifstream in(kBeardHideFile);
+		std::string   l;
+		while (std::getline(in, l)) {
+			if (!l.empty() && l.back() == '\r')
+				l.pop_back();
+			if (!l.empty() && l[0] != ';' && l.find('#') != std::string::npos)
+				g_beardHide.insert(l);
+		}
+	}
+	void beardHideSave()   // (under g_beardHideLock)
+	{
+		std::ofstream out(kBeardHideFile, std::ios::trunc);
+		out << "; DeepFit 0.6.9p: beards hidden one by one (the menu's Beards and Selected NPC pages) - face (plugin|ID)#beard\n";
+		std::vector<std::string> v(g_beardHide.begin(), g_beardHide.end());
+		std::sort(v.begin(), v.end());
+		for (auto& k : v)
+			out << k << "\n";
+	}
+	bool beardHidden(const std::string& face, const char* beard)
+	{
+		if (!beard || !*beard)
+			return false;
+		std::lock_guard lk(g_beardHideLock);
+		beardHideRead();
+		return g_beardHide.contains(face + "#" + beard);
+	}
+	std::vector<BGSHeadPart*> facialHair(Actor* act)   // his beards (not their extra parts)
+	{
+		std::vector<BGSHeadPart*> v;
+		auto* base = act ? act->GetActorBase() : nullptr;
+		if (!base)
+			return v;
+		if (base->headParts)
+			for (std::uint8_t i = 0; i < base->numHeadParts; ++i)
+				if (auto* hp = base->headParts[i]; hp && hp->type.get() == BGSHeadPart::HeadPartType::kFacialHair && std::find(v.begin(), v.end(), hp) == v.end())
+					v.push_back(hp);
+		if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFacialHair); hp && std::find(v.begin(), v.end(), hp) == v.end())
+			v.push_back(hp);
+		return v;
+	}
+	std::string beardFaceKey(Actor* act);
+	std::vector<std::pair<std::string, bool>> beardsListed(Actor* act)
+	{
+		std::vector<std::pair<std::string, bool>> v;
+		const std::string face = beardFaceKey(act);
+		for (auto* hp : facialHair(act))
+			if (const char* e = hp->formEditorID.c_str(); e && *e)
+				v.emplace_back(e, beardHidden(face, e));
+		return v;
+	}
+	// which of his beards' meshes are hidden by the list (a beard's extra parts go with it)
+	void hiddenBeardMeshes(Actor* act, std::vector<std::string>& out)
+	{
+		const std::string face = beardFaceKey(act);
+		std::function<void(BGSHeadPart*)> add = [&](BGSHeadPart* hp) {
+			if (!hp || !hp->formEditorID.c_str())
+				return;
+			out.emplace_back(hp->formEditorID.c_str());
+			for (auto* x : hp->extraParts)
+				add(x);
+		};
+		for (auto* hp : facialHair(act))
+			if (beardHidden(face, hp->formEditorID.c_str()))
+				add(hp);
+	}
+	std::string beardFaceKey(Actor* act)
+	{
+		auto* base = act ? act->GetActorBase() : nullptr;
+		auto* face = base ? base->GetRootFaceNPC() : nullptr;
+		return face ? faceKey(face) : std::string{};
+	}
 	std::string raceKey(const TESRace* r)   // its editor ID, lower case, without "vampire" (a vampire Nord is a Nord)
 	{
 		std::string k = r && r->formEditorID.c_str() ? r->formEditorID.c_str() : "";
@@ -7059,6 +7149,10 @@ namespace
 				s.cur = choiceOf(m);
 			}
 		}
+		if (actor && !actor->IsPlayerRef()) {   // 0.6.9p: its beards, for the hide list
+			s.beardKey = beardFaceKey(actor);
+			s.beards = beardsListed(actor);
+		}
 		std::lock_guard lk(g_selLock);
 		g_sel = s;
 	}
@@ -7436,12 +7530,83 @@ std::string DeepFit::PlayerBeardText()   // 0.5.0: the menu's Beards page
 	if (r.beards.empty())
 		return s + "\nNo beard on you.";
 	for (auto& b : r.beards)
-		s += "\n" + b.name + ": " + b.state + (b.culled ? " (shaved for the scene)" : "");
+		s += "\n" + b.name + ": " + b.state + (b.culled ? " (hidden)" : "");
 	return s;
+}
+
+namespace
+{
+	// 0.6.9p: hidden beards on everyone near (not only the faces DeepFit fits) - shown again when taken off the list
+	std::unordered_map<RE::FormID, std::vector<std::string>> g_beardCulled;
+	double                                                   g_beardPassAt = -1e9;
+	void hiddenBeardPass()
+	{
+		if (g_clock - g_beardPassAt < 0.5)
+			return;
+		g_beardPassAt = g_clock;
+		std::vector<Actor*> acts;
+		if (auto* pc = RE::PlayerCharacter::GetSingleton())
+			acts.push_back(pc);
+		if (auto* pl = ProcessLists::GetSingleton())
+			for (auto& h : pl->highActorHandles)
+				if (auto a = h.get(); a)
+					acts.push_back(a.get());
+		std::unordered_map<RE::FormID, std::vector<std::string>> now;
+		for (auto* a : acts) {
+			auto* root = a->Get3D(false);
+			if (!root)
+				continue;
+			std::vector<std::string> names;
+			hiddenBeardMeshes(a, names);
+			auto& was = g_beardCulled[a->GetFormID()];
+			for (auto& n : names)
+				if (auto* o = root->GetObjectByName(n.c_str()); o && !o->GetAppCulled())
+					o->SetAppCulled(true);
+			for (auto& n : was)
+				if (std::find(names.begin(), names.end(), n) == names.end()) {
+					bool shaved = false;   // (his beard shaved for the scene: that stays DeepFit's scene's)
+					if (auto it = g_receivers.find(a->GetFormID()); it != g_receivers.end())
+						for (auto& b : it->second.beards)
+							shaved |= b.name == n && b.culled;
+					if (auto* o = root->GetObjectByName(n.c_str()); o && !shaved)
+						o->SetAppCulled(false);
+				}
+			if (!names.empty())
+				now[a->GetFormID()] = std::move(names);
+		}
+		g_beardCulled = std::move(now);
+	}
+}
+DeepFit::BeardList DeepFit::PlayerBeardList()
+{
+	BeardList l;
+	if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
+		l.key = beardFaceKey(pc);
+		l.beards = beardsListed(pc);
+	}
+	return l;
+}
+void DeepFit::ToggleBeardHidden(const std::string& a_faceKey, const std::string& a_beard)
+{
+	if (a_faceKey.empty() || a_beard.empty())
+		return;
+	std::lock_guard lk(g_beardHideLock);
+	beardHideRead();
+	const std::string k = a_faceKey + "#" + a_beard;
+	if (!g_beardHide.erase(k))
+		g_beardHide.insert(k);
+	beardHideSave();
+	g_beardPassAt = -1e9;
+	logs::info("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character" : "shown again");
+	{
+		std::lock_guard lk2(g_selLock);
+		g_selAt = -1e9;
+	}
 }
 
 void DeepFit::OnFrame(float delta)
 {
+	hiddenBeardPass();
 	if (g_beardHandOver.exchange(false)) {   // 0.6.4: the Beards page's button - his beards made again and all handed to MFEE
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
 			auto it = g_receivers.find(pc->GetFormID());

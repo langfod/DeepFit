@@ -809,6 +809,24 @@ namespace DeepFit::Menu
 		void __stdcall DrawThroat() { Page(ThroatBody); }
 		void __stdcall DrawSounds() { Page(SoundsBody); }
 
+		// 0.6.9p: each beard with a Hide / Show button - that beard only (and its extra parts), on that character only
+		void BeardHideRows(const std::string& key, const std::vector<std::pair<std::string, bool>>& beards, const char* id)
+		{
+			ImGuiMCP::PushID(id);
+			if (beards.empty())
+				ImGuiMCP::TextDisabled("%s", T("No beard."));
+			int n = 0;
+			for (const auto& [name, hidden] : beards) {
+				ImGuiMCP::PushID(n++);
+				if (ImGuiMCP::Button(hidden ? T("Show") : T("Hide")))
+					DeepFit::ToggleBeardHidden(key, name);
+				ImGuiMCP::SameLine();
+				ImGuiMCP::Text("%s%s", name.c_str(), hidden ? T(" (hidden)") : "");
+				ImGuiMCP::PopID();
+			}
+			ImGuiMCP::PopID();
+		}
+
 		// 0.5.0: beards and facial hair - one set for every head (not per head type)
 		void __stdcall DrawBeards()
 		{
@@ -830,6 +848,11 @@ namespace DeepFit::Menu
 			Help("Beard this close to the face follows it fully; further out it follows less, and not at all past twice this. Raise it for long beards that should swing down with the jaw, lower it if hair far from the mouth moves. Takes effect from the next game start.");
 			Section("Your beard");
 			ImGuiMCP::TextWrapped("%s", DeepFit::PlayerBeardText().c_str());
+			{   // 0.6.9p
+				const auto bl = DeepFit::PlayerBeardList();
+				BeardHideRows(bl.key, bl.beards, "pcbeards");
+				Help("Hide: that beard is hidden on you (with its extra parts) - your other beards stay. Press Show to bring it back. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini. NPCs' beards: the Selected NPC page.");
+			}
 			Help("What DeepFit found on your character: each facial hair part, and whether it follows the mouth now, will from the next game start, or cannot (static). Updated every few seconds.");
 			// 0.6.4
 			if (ImGuiMCP::Button(T("Reload my beards in MFEE")))
@@ -1252,6 +1275,12 @@ namespace DeepFit::Menu
 			ImGuiMCP::SeparatorText(s.name.empty() ? T("(no name)") : s.name.c_str());
 			if (!s.race.empty())
 				ImGuiMCP::Text("%s: %s", T("Race"), s.race.c_str());
+			if (!s.beardKey.empty()) {   // 0.6.9p: its beards (any character, with DeepFit's maw or not)
+				ImGuiMCP::SeparatorText(T("Beards"));
+				BeardHideRows(s.beardKey, s.beards, "npcbeards");
+				Help("Hide: that beard is hidden on this character (with its extra parts) - its other beards stay. Press Show to bring it back. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini.");
+				ImGuiMCP::Separator();
+			}
 			if (!s.ok) {
 				ImGuiMCP::TextWrapped("%s", T(s.why.c_str()));
 				return;
