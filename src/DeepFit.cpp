@@ -4069,6 +4069,12 @@ namespace
 			std::nth_element(d[k].begin(), d[k].begin() + d[k].size() / 2, d[k].end());
 			m[k] = d[k][d[k].size() / 2];
 		}
+		// 0.6.9o: only a real offset (KL's 120 units) - a few units is an expression on the mesh, not an offset. A beard
+		// that is almost all whiskers and chin pieces moves mostly with his mouth: read while he talked or had his jaw
+		// open, the median was his open jaw, the beard was taken as sitting lower, and whiskers rooted at his upper lip
+		// were matched to his lower jaw (they dropped with the jaw and left the upper lip - "stuck")
+		if (m[0] * m[0] + m[1] * m[1] + m[2] * m[2] < 10.0f * 10.0f)
+			return;
 		for (auto& p : base)
 			p += NiPoint3(m[0], m[1], m[2]);
 	}
