@@ -15,10 +15,4 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-#ifdef min
-#	undef min
-#endif
-#ifdef max
-#	undef max
-#endif
-namespace logs = SKSE::log;
+#include <spdlog/spdlog.h>
