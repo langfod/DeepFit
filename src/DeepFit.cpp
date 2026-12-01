@@ -6431,7 +6431,7 @@ namespace
 		return f ? std::format("{}|{:06X}", f->GetFilename(), face->GetLocalFormID()) : std::format("?|{:08X}", face->GetFormID());
 	}
 	// ------------------------------------------------------------------ 0.6.9p: beards hidden one by one
-	// "faceKey#beard editor ID" - that beard (and its extra parts) hidden on that character only; his other beards stay
+	// "faceKey#beard editor ID" - that beard (and its extra parts) hidden on that character only, in his scenes; his other beards stay
 	std::mutex                      g_beardHideLock;
 	std::unordered_set<std::string> g_beardHide;
 	bool                            g_beardHideRead = false;
@@ -6494,6 +6494,8 @@ namespace
 	// which of his beards' meshes are hidden by the list (a beard's extra parts go with it)
 	void hiddenBeardMeshes(Actor* act, std::vector<std::string>& out)
 	{
+		if (!inSexScene(act))   // only in his scenes (outside them every beard is shown, as the shave)
+			return;
 		const std::string face = beardFaceKey(act);
 		std::function<void(BGSHeadPart*)> add = [&](BGSHeadPart* hp) {
 			if (!hp || !hp->formEditorID.c_str())
@@ -7597,7 +7599,7 @@ void DeepFit::ToggleBeardHidden(const std::string& a_faceKey, const std::string&
 		g_beardHide.insert(k);
 	beardHideSave();
 	g_beardPassAt = -1e9;
-	logs::info("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character" : "shown again");
+	logs::info("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character in scenes" : "shown again");
 	{
 		std::lock_guard lk2(g_selLock);
 		g_selAt = -1e9;

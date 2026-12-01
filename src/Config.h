@@ -173,6 +173,7 @@ struct Config
 	float autoGagSpeed = 25.0f;    // a deep thrust this fast (units a second) makes him gag
 	float autoGagCooldown = 3.0f;  // s
 	float autoGulpHold = 1.5f;     // held deep this long (s) and he swallows
+	std::string language;          // 0.6.9q: the menu's language - empty: the game's (sLanguage), "English", or a Translations file's name
 	std::string raceStrength;      // 0.4.0: "RaceEditorID:0.80, OtherRace:1.20" - the partner's race scales the mouth and throat
 	float raceStrengthFor(const std::string& a_race) const;
 	void  setRaceStrength(const std::string& a_race, float a_k);

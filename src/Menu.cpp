@@ -20,10 +20,12 @@ namespace DeepFit::Menu
 		void LoadTranslations()
 		{
 			g_trLoaded = true;
-			std::string lang;
-			if (auto* ini = RE::INISettingCollection::GetSingleton())
-				if (auto* set = ini->GetSetting("sLanguage:General"); set && set->GetString())
-					lang = set->GetString();
+			g_tr.clear();
+			std::string lang = Config::get().language;   // 0.6.9q: chosen on the Info page (empty: the game's)
+			if (lang.empty())
+				if (auto* ini = RE::INISettingCollection::GetSingleton())
+					if (auto* set = ini->GetSetting("sLanguage:General"); set && set->GetString())
+						lang = set->GetString();
 			for (auto& ch : lang)
 				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 			if (lang.empty() || lang == "english")
@@ -821,7 +823,7 @@ namespace DeepFit::Menu
 				if (ImGuiMCP::Button(hidden ? T("Show") : T("Hide")))
 					DeepFit::ToggleBeardHidden(key, name);
 				ImGuiMCP::SameLine();
-				ImGuiMCP::Text("%s%s", name.c_str(), hidden ? T(" (hidden)") : "");
+				ImGuiMCP::Text("%s%s", name.c_str(), hidden ? T(" (hidden in scenes)") : "");
 				ImGuiMCP::PopID();
 			}
 			ImGuiMCP::PopID();
@@ -851,7 +853,7 @@ namespace DeepFit::Menu
 			{   // 0.6.9p
 				const auto bl = DeepFit::PlayerBeardList();
 				BeardHideRows(bl.key, bl.beards, "pcbeards");
-				Help("Hide: that beard is hidden on you (with its extra parts) - your other beards stay. Press Show to bring it back. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini. NPCs' beards: the Selected NPC page.");
+				Help("Hide: that beard is hidden on you (with its extra parts) while you are in a scene, and comes back after - your other beards stay. Press Show to take it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini. NPCs' beards: the Selected NPC page.");
 			}
 			Help("What DeepFit found on your character: each facial hair part, and whether it follows the mouth now, will from the next game start, or cannot (static). Updated every few seconds.");
 			// 0.6.4
@@ -1278,7 +1280,7 @@ namespace DeepFit::Menu
 			if (!s.beardKey.empty()) {   // 0.6.9p: its beards (any character, with DeepFit's maw or not)
 				ImGuiMCP::SeparatorText(T("Beards"));
 				BeardHideRows(s.beardKey, s.beards, "npcbeards");
-				Help("Hide: that beard is hidden on this character (with its extra parts) - its other beards stay. Press Show to bring it back. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini.");
+				Help("Hide: that beard is hidden on this character (with its extra parts) while it is in a scene, and comes back after - its other beards stay. Press Show to take it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini.");
 				ImGuiMCP::Separator();
 			}
 			if (!s.ok) {
@@ -1457,6 +1459,38 @@ namespace DeepFit::Menu
 			Help("PPA bends his schlong into the mouth after the animation, later in the frame than DeepFit runs. On: DeepFit reads it as the last frame ended (where PPA put it, as you see it). Off: as the animation has it (before PPA's aim) - a scene where it is clearly in his mouth but the mouth does not open needs this on.");
 			ch |= Check("Anything at his lips counts", &c.anyMeshAtLips);
 			Help("Last resort for a partner where nothing is found at all: any part of his mesh that reaches the lips opens the mouth and fills the throat. Heavier, and his body near the face can be read too - leave it off unless you need it.");
+			{   // 0.6.9q: the menu's language
+				static std::vector<std::string> langs;
+				static bool                     looked = false;
+				const std::string               cur = c.language.empty() ? std::string(T("Automatic (the game's)")) : (c.language == "English" ? std::string("English") : c.language);
+				ImGuiMCP::SetNextItemWidth(220.0f);
+				if (ImGuiMCP::BeginCombo(T("Language"), cur.c_str())) {
+					if (!looked) {
+						looked = true;
+						langs.clear();
+						std::error_code ec;
+						for (auto it = std::filesystem::directory_iterator("Data/SKSE/Plugins/DeepFit/Translations", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+							if (it->is_regular_file(ec) && it->path().extension() == ".ini")
+								langs.push_back(it->path().stem().string());
+						std::sort(langs.begin(), langs.end());
+					}
+					auto pick = [&](const std::string& l) {
+						c.language = l;
+						c.save();
+						g_trLoaded = false;   // read again with the new one, straight away
+					};
+					if (ImGuiMCP::Selectable(T("Automatic (the game's)"), c.language.empty()))
+						pick("");
+					if (ImGuiMCP::Selectable("English", c.language == "English"))
+						pick("English");
+					for (auto& l : langs)
+						if (ImGuiMCP::Selectable(l.c_str(), c.language == l))
+							pick(l);
+					ImGuiMCP::EndCombo();
+				} else
+					looked = false;
+				Help("The menu's language. Automatic: the game's own language (sLanguage in Skyrim.ini). English: always English. Or any translation in Data\\SKSE\\Plugins\\DeepFit\\Translations (Chinese.ini shows as Chinese) - add your own file there and it is listed. Changes at once.");
+			}
 			Section("What DeepFit found");
 			{
 				std::string race;

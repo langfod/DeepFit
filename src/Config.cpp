@@ -208,6 +208,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "AutoGagCooldown") fl(autoGagCooldown);
 		else if (k == "AutoGulpHold") fl(autoGulpHold);
 		else if (k == "RaceStrength") raceStrength = v;
+		else if (k == "Language") language = v;   // 0.6.9q
 		else if (k == "AnyMeshAtLips") bl(anyMeshAtLips);
 		else if (k == "CheekGain") fl(cheekGain);
 		else if (k == "CheekMax") fl(cheekMax);
@@ -359,7 +360,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "LipDrag", f2(lipDrag) }, { "LipDragSpeed", f2(lipDragSpeed) },
 		{ "RecoverHold", f2(recoverHold) }, { "RecoverOpen", f2(recoverOpen) }, { "RecoverGulp", b2(recoverGulp) },
 		{ "AutoGagGulp", b2(autoGagGulp) }, { "AutoDeep", f2(autoDeep) }, { "AutoGagSpeed", f2(autoGagSpeed) },
-		{ "AutoGagCooldown", f2(autoGagCooldown) }, { "AutoGulpHold", f2(autoGulpHold) }, { "RaceStrength", raceStrength },
+		{ "AutoGagCooldown", f2(autoGagCooldown) }, { "AutoGulpHold", f2(autoGulpHold) }, { "RaceStrength", raceStrength }, { "Language", language },
 		{ "CheekGain", f2(cheekGain) }, { "CheekMax", f2(cheekMax) }, { "CheekInner", f2(cheekInner) },
 		{ "GulpSize", f2(gulpSize) }, { "GulpTime", f2(gulpTime) }, { "GagJaw", f2(gagJaw) }, { "GagSqueeze", f2(gagSqueeze) },
 		{ "GagTime", f2(gagTime) }, { "ShapeRidge", f2(shapeRidge) }, { "ShapeKnob", f2(shapeKnob) }, { "LipRound", f2(lipRound) }, { "MouthWideGain", f2(mouthWideGain) },
