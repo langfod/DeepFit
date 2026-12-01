@@ -4475,6 +4475,41 @@ namespace
 		return rp;
 	}
 	// d: each vertex's move for one morph; w: how much each vertex's own move counts (near the face = more)
+	// 0.6.9n: each solid piece weighted to its own root - the part of it that grows out of the skin (its points nearest the
+	// face), fading with distance along the piece. A whisker rooted at his upper lip that hangs down along his lower jaw was
+	// fitted to the jaw skin it lies on (most of it) and dropped with the jaw, pulled off its root
+	void rootWeights(const RigidPieces& rp, const std::vector<float>& dist, std::vector<float>& rw)
+	{
+		const int nv = static_cast<int>(rp.comp.size());
+		if (nv == 0 || static_cast<int>(dist.size()) != nv || static_cast<int>(rw.size()) != nv)
+			return;
+		for (int c = 0; c < rp.n; ++c) {
+			float mind = 1e30f;
+			for (int i = 0; i < nv; ++i)
+				if (rp.comp[i] == c)
+					mind = std::min(mind, dist[i]);
+			if (mind > 1e29f)
+				continue;
+			NiPoint3 a;
+			float    k = 0.0f;
+			for (int i = 0; i < nv; ++i)
+				if (rp.comp[i] == c && dist[i] <= mind + 0.1f) {
+					a += rp.rest[i];
+					k += 1.0f;
+				}
+			if (k <= 0.0f)
+				continue;
+			a = a * (1.0f / k);
+			float span = 0.0f;
+			for (int i = 0; i < nv; ++i)
+				if (rp.comp[i] == c)
+					span = std::max(span, (rp.rest[i] - a).Length());
+			const float fall = std::max(0.6f, span * 0.25f);   // the root quarter of the piece (at least 0.6)
+			for (int i = 0; i < nv; ++i)
+				if (rp.comp[i] == c)
+					rw[i] *= std::exp(-(rp.rest[i] - a).Length() / fall);
+		}
+	}
 	void rigidApply(const RigidPieces& rp, std::vector<NiPoint3>& d, const std::vector<float>& w, float follow = 1.0f)
 	{
 		const int nv = static_cast<int>(rp.comp.size());
@@ -4644,6 +4679,7 @@ namespace
 			// 0.6.9i: weighted to its root (the vertices nearest the face) - it turns about where it grows from, which stays on the skin
 			for (std::int32_t i = 0; i < nv; ++i)
 				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
+			rootWeights(rp, b.dist, rw);   // 0.6.9n
 		}
 		for (int m = 0; m < kMorphs; ++m) {
 			if (hb.morph[m].empty())
@@ -4895,6 +4931,7 @@ namespace
 		std::vector<float> rw(nv);
 		for (std::int32_t i = 0; i < nv; ++i)
 			rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
+		rootWeights(rp, b.dist, rw);   // 0.6.9n
 		std::vector<char> out(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(mStart));
 		std::size_t       at = mStart;
 		std::vector<NiPoint3> d(nv);
@@ -5044,6 +5081,7 @@ namespace
 			rw.resize(nv);
 			for (std::int32_t i = 0; i < nv; ++i)
 				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
+			rootWeights(rp, b.dist, rw);   // 0.6.9n
 		}
 		for (std::int32_t m = 0; m < fnm && at + 4 <= src.size(); ++m) {
 			const std::int32_t l = i32(at);
