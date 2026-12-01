@@ -10,10 +10,16 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: latest
+      - name: Get CommonLibSSE-NG (alandtse, v14.0.0)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
+          # build it from source with our options (VR off) rather than its all-runtimes prebuilt package
+          git -C extern/commonlibsse-ng tag -d v14.0.0
       - name: Configure
-        run: xmake f -y -m releasedbg
+        run: xmake f -y -m releasedbg --skyrim_vr=n
       - name: Build
-        run: xmake build -y -v
+        run: xmake build -y -v DeepFit
       - name: Collect
         shell: pwsh
         run: |
