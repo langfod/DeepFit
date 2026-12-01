@@ -1,8 +1,8 @@
--- DeepFit: code-driven SMP-Head lip / nose / throat bones for oral scenes
-set_xmakever("2.8.2")
+-- DeepFit: code-driven mouth fitting for oral scenes (OStim / SexLab)
+set_xmakever("3.0.0")
 
 set_project("DeepFit")
-set_version("1.1.3")
+set_version("1.2.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -10,15 +10,19 @@ set_encodings("utf-8")
 
 add_rules("mode.debug", "mode.releasedbg")
 
--- CommonLibSSE-NG from xrepo (no submodules needed). SE + AE only.
-add_requires("commonlibsse-ng", { configs = { skyrim_vr = false } })
+-- 1.2.0: alandtse's CommonLibSSE-NG (cloned into extern/commonlibsse-ng by the build workflow, or by hand:
+--   git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng )
+-- One DLL for Skyrim SE 1.5.97, AE 1.6.x and 1.7.99+ (the new Address Library). Configure with VR off:
+--   xmake f -y -m releasedbg --skyrim_vr=n
+includes("extern/commonlibsse-ng")
 
 target("DeepFit")
-    add_packages("commonlibsse-ng")
-    add_rules("@commonlibsse-ng/plugin", {
+    set_kind("shared")
+    add_deps("commonlibsse-ng")
+    add_rules("commonlibsse-ng.plugin", {
         name = "DeepFit",
-        author = "Nick",
-        description = "Drives the SMP Head lip/nose/throat bones from the partner's schlong mesh (no physics)"
+        author = "riotguards",
+        description = "Fits the mouth (lips, jaw, tongue, throat) to the partner in oral scenes"
     })
     add_files("src/**.cpp")
     add_headerfiles("src/**.h")
