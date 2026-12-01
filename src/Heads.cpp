@@ -1,11 +1,15 @@
 #include "Heads.h"
 #include <filesystem>
 #include <mutex>
+#include <map>
+#include <set>
 
 namespace
 {
 	std::vector<HeadProfile> g_heads;
 	int                      g_gen = 0;
+	std::mutex               g_seenLock;   // 1.2.1
+	std::set<std::string>    g_seen;       // 1.2.1: face meshes DeepFit has looked at (lower case, '\\' separators)
 
 	std::string trim(const std::string& s)
 	{
@@ -94,6 +98,11 @@ namespace
 						try { dst[n++] = std::stof(trim(part)); } catch (...) {}
 					if (n == 3 && lk == "lowerlipat")
 						h.hasLips = true;
+				} else if (lk == "group") {   // 1.2.1
+					h.group = v;
+				} else if (lk == "custom") {   // 1.2.1
+					const std::string s = lower(v);
+					h.custom = s == "1" || s == "true" || s == "yes";
 				} else if (lk == "hidden") {   // 0.5.7
 					const std::string s = lower(v);
 					h.hidden = s == "1" || s == "true" || s == "yes";
@@ -166,6 +175,15 @@ namespace Heads
 				h.cfg.isFemale = false;
 				h.cfg.ownFile = h.file;
 				h.cfg.loadFile(h.file, true);
+				// 1.2.1: its folder in the menu - as the file says, or from its name
+				if (h.custom)
+					h.group = Heads::kGroupCustom;
+				else if (h.group.empty()) {
+					const std::string n = lower(h.name + " " + p.filename().string());
+					h.group = n.find("high poly head") != std::string::npos ? Heads::kGroupHPH :
+					          n.find("vanilla") != std::string::npos        ? Heads::kGroupGame :
+					                                                          Heads::kGroupOther;
+				}
 				logs::info("DeepFit: head profile \"{}\" ({} races, {} head meshes, {} bones) from {}", h.name, h.races.size(), h.meshes.size(), h.bones.size(),
 					p.filename().string());
 				heads.push_back(std::move(h));
@@ -226,5 +244,163 @@ namespace Heads
 			for (auto& [k, v] : mine)
 				h.cfg.applyKey(k, v);
 		}
+	}
+	// 1.2.1 ---------------------------------------------------------------------------------------------------------------
+	namespace
+	{
+		std::string normPath(std::string p)
+		{
+			p = lower(trim(p));
+			for (auto& c : p)
+				if (c == '/')
+					c = '\\';
+			if (p.rfind("meshes\\", 0) == 0)
+				p = p.substr(7);
+			return p;
+		}
+		// does a profile already cover this head? (a custom one by its mesh; an official one by a mesh with a folder in it,
+		// or by its bare file name when every race of the head is one of the profile's)
+		bool covered(const std::string& path, const std::vector<std::string>& races, int sex)
+		{
+			const std::string name = fileName(path);
+			for (const auto& h : g_heads) {
+				if (h.sex != -1 && sex != -1 && h.sex != sex)
+					continue;
+				for (auto m : h.meshes) {
+					for (auto& c : m)
+						if (c == '/')
+							c = '\\';
+					const bool folder = m.find('\\') != std::string::npos;
+					const bool hit = folder ? (m.size() <= path.size() && path.compare(path.size() - m.size(), m.size(), m) == 0) : m == name;
+					if (!hit)
+						continue;
+					if (h.custom || folder)
+						return true;
+					const bool any = std::find(h.races.begin(), h.races.end(), "*") != h.races.end();
+					if (any || std::all_of(races.begin(), races.end(), [&](const std::string& r) { return std::find(h.races.begin(), h.races.end(), r) != h.races.end(); }))
+						return true;
+				}
+			}
+			return false;
+		}
+		std::string safeName(const std::string& s)
+		{
+			std::string o;
+			for (char c : s)
+				o += (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_') ? c : '_';
+			return o.empty() ? std::string("head") : o;
+		}
+	}
+
+	std::vector<std::string> Groups()
+	{
+		std::vector<std::string> out{ kGroupHPH, kGroupGame };
+		for (const auto& h : g_heads)
+			if (!h.hidden && h.group != kGroupCustom && std::find(out.begin(), out.end(), h.group) == out.end())
+				out.push_back(h.group);
+		out.push_back(kGroupCustom);
+		return out;
+	}
+
+	void NoteSeen(const std::string& headMesh)
+	{
+		if (headMesh.empty())
+			return;
+		std::lock_guard lk(g_seenLock);
+		g_seen.insert(normPath(headMesh));
+	}
+
+	std::vector<HeadCandidate> Unsupported()
+	{
+		std::vector<HeadCandidate> out;
+		auto*                      dh = RE::TESDataHandler::GetSingleton();
+		if (!dh)
+			return out;
+		std::map<std::string, HeadCandidate> byKey;
+		for (auto* hp : dh->GetFormArray<RE::BGSHeadPart>()) {
+			if (!hp || hp->type.get() != RE::BGSHeadPart::HeadPartType::kFace)
+				continue;
+			const char* model = hp->GetModel();
+			if (!model || !*model)
+				continue;
+			const std::string path = normPath(model);
+			const bool        male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
+			const int         sex = female && !male ? 1 : (female && male ? -1 : 0);
+			std::vector<std::string> races;
+			if (hp->validRaces)
+				for (auto* f : hp->validRaces->forms)
+					if (auto* r = f ? f->As<RE::TESRace>() : nullptr; r && r->GetFormEditorID() && *r->GetFormEditorID()) {
+						const std::string ed = lower(r->GetFormEditorID());
+						if (std::find(races.begin(), races.end(), ed) == races.end())
+							races.push_back(ed);
+					}
+			if (races.empty() || covered(path, races, sex))
+				continue;
+			auto& c = byKey[path + "|" + std::to_string(sex)];
+			if (c.mesh.empty()) {
+				c.mesh = path;
+				c.sex = sex;
+				c.name = hp->formEditorID.c_str() && *hp->formEditorID.c_str() ? hp->formEditorID.c_str() : fileName(path);
+			}
+			for (auto& r : races)
+				if (std::find(c.races.begin(), c.races.end(), r) == c.races.end())
+					c.races.push_back(r);
+		}
+		{
+			std::lock_guard lk(g_seenLock);
+			for (auto& [k, c] : byKey) {
+				for (const auto& s : g_seen)
+					if (s.size() >= c.mesh.size() && s.compare(s.size() - c.mesh.size(), c.mesh.size(), c.mesh) == 0)
+						c.seen = true;
+				out.push_back(c);
+			}
+		}
+		std::sort(out.begin(), out.end(), [](const HeadCandidate& a, const HeadCandidate& b) {
+			if (a.seen != b.seen)
+				return a.seen;
+			return lower(a.name) < lower(b.name);
+		});
+		return out;
+	}
+
+	bool AddCustom(const HeadCandidate& c, std::string& file)
+	{
+		std::error_code ec;
+		std::filesystem::create_directories(Dir(), ec);
+		std::filesystem::path p = std::filesystem::path(Dir()) / ("Custom - " + safeName(c.name) + (c.sex == 1 ? " (women)" : "") + ".ini");
+		for (int n = 2; std::filesystem::exists(p, ec) && n < 100; ++n)
+			p = std::filesystem::path(Dir()) / ("Custom - " + safeName(c.name) + " " + std::to_string(n) + ".ini");
+		std::ofstream f(p);
+		if (!f)
+			return false;
+		std::string races;
+		for (auto& r : c.races)
+			races += (races.empty() ? "" : ", ") + r;
+		f << "; DeepFit head profile - a custom head added from the DeepFit menu (\"Add a custom head\" at the bottom of each page).\n"
+		  << "; It starts with the main settings (the women's for a woman's head) and keeps its own once you change them.\n"
+		  << "; DeepFit fits the bones the head has (High Poly Head's mouth bones or the same names); delete it from the menu to drop it.\n\n"
+		  << "[Head]\n"
+		  << "Name = " << c.name << "\n"
+		  << "Group = " << kGroupCustom << "\n"
+		  << "Custom = 1\n"
+		  << "Races = " << races << "\n"
+		  << "HeadMeshes = " << c.mesh << "\n"
+		  << "Sex = " << (c.sex == 1 ? "female" : c.sex == -1 ? "both" : "male") << "\n\n"
+		  << "[Bones]\n\n"
+		  << "[Settings]\n";
+		file = p.string();
+		logs::info("DeepFit: custom head \"{}\" added ({} races) - {}", c.name, c.races.size(), p.filename().string());
+		return true;
+	}
+
+	bool DeleteCustom(const std::string& file)
+	{
+		HeadProfile h;
+		if (!readProfile(file, h) || !h.custom)   // never an official one
+			return false;
+		std::error_code ec;
+		const bool      ok = std::filesystem::remove(file, ec);
+		logs::info("DeepFit: custom head \"{}\" {}", h.name, ok ? "deleted" : "could not be deleted");
+		return ok;
 	}
 }

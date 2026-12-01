@@ -460,6 +460,82 @@ namespace DeepFit::Menu
 			return ch;
 		}
 
+		// 1.2.1: a custom head (added from the menu) can be dropped again - asked twice, then its file is deleted
+		void DeleteCustomButton(const HeadProfile& h)
+		{
+			static std::string pending;
+			ImGuiMCP::SameLine();
+			if (pending != h.file) {
+				if (ImGuiMCP::SmallButton(T("Delete this custom head")))
+					pending = h.file;
+				return;
+			}
+			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Delete it?"));
+			ImGuiMCP::SameLine();
+			if (ImGuiMCP::SmallButton(T("Yes, delete"))) {
+				if (Heads::DeleteCustom(h.file))
+					DeepFit::RequestHeadReload();
+				pending.clear();
+			}
+			ImGuiMCP::SameLine();
+			if (ImGuiMCP::SmallButton(T("No")))
+				pending.clear();
+		}
+
+		// 1.2.1: every head in the load order that no head profile covers (a custom race's head - UBE and the like), with a
+		// search box: "Add" makes it a custom head profile for every race its head parts are for
+		void CustomHeadFinder()
+		{
+			static std::vector<HeadCandidate> list;
+			static int                        listGen = -1;
+			static char                       search[128] = {};
+			static std::string                told;
+			if (!ImGuiMCP::CollapsingHeader(T("Add a custom head")))
+				return;
+			ImGuiMCP::PushID("customheads");
+			if (listGen != Heads::Generation() || ImGuiMCP::SmallButton(T("Look again"))) {
+				list = Heads::Unsupported();
+				listGen = Heads::Generation();
+			}
+			ImGuiMCP::TextWrapped("%s", T("Heads in your load order that DeepFit has no head profile for (a custom race's head - UBE and the like). Add one to give it its own settings for every race it is made for; it then has its own drop-down above, under Custom heads, and can be deleted there. DeepFit fits the mouth bones the head has (High Poly Head's, or bones with the same names) - a head without them gets no fitting."));
+			ImGuiMCP::InputTextWithHint("##search", T("Search (head, race or mesh)..."), search, sizeof(search));
+			std::string q = search;
+			for (auto& c : q) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			int shown = 0;
+			if (ImGuiMCP::BeginChild("##list", ImGuiMCP::ImVec2(0.0f, 260.0f), true)) {
+				for (std::size_t i = 0; i < list.size(); ++i) {
+					const auto& c = list[i];
+					std::string races;
+					for (auto& r : c.races) races += (races.empty() ? "" : ", ") + r;
+					std::string hay = c.name + " " + c.mesh + " " + races;
+					for (auto& ch : hay) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+					if (!q.empty() && hay.find(q) == std::string::npos)
+						continue;
+					if (++shown > 200)
+						break;
+					ImGuiMCP::PushID(static_cast<int>(i));
+					if (ImGuiMCP::SmallButton(T("Add"))) {
+						std::string file;
+						if (Heads::AddCustom(c, file)) {
+							told = std::string(T("Added: ")) + std::filesystem::path(file).filename().string();
+							DeepFit::RequestHeadReload();
+						} else
+							told = T("Could not write the head file.");
+					}
+					ImGuiMCP::SameLine();
+					ImGuiMCP::Text("%s%s%s", c.name.c_str(), c.sex == 1 ? T(" (women)") : c.sex == -1 ? T(" (men and women)") : "", c.seen ? T("  - seen in game") : "");
+					ImGuiMCP::TextDisabled("    %s | %s", c.mesh.c_str(), races.c_str());
+					ImGuiMCP::PopID();
+				}
+				if (shown == 0)
+					ImGuiMCP::TextDisabled("%s", list.empty() ? T("Every head in your load order already has a head profile.") : T("Nothing matches the search."));
+			}
+			ImGuiMCP::EndChild();
+			if (!told.empty())
+				ImGuiMCP::TextDisabled("%s", told.c_str());
+			ImGuiMCP::PopID();
+		}
+
 		// each page: the men's settings, then the same for women's heads in a drop-down at the bottom
 		void Page(bool (*body)(Config&, bool))
 		{
@@ -486,27 +562,45 @@ namespace DeepFit::Menu
 				ImGuiMCP::PopID();
 			}
 			// 0.4.6: every head profile (Heads\*.ini) - its own settings, saved into its file
+			// 1.2.1: in folders by head type (High Poly Head, the game's own heads, other, custom heads); a custom head can be
+			// deleted, and any head the load order has that no profile covers can be added (CustomHeadFinder, at the bottom)
 			auto& heads = Heads::All();
-			for (std::size_t i = 0; i < heads.size(); ++i) {
-				auto&       h = heads[i];
-				if (h.hidden)
-					continue;   // 0.5.7
-				std::string label = h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string()) + "###head" + std::to_string(i);
-				if (!ImGuiMCP::CollapsingHeader(label.c_str()))
+			int   gi = 0;
+			for (const auto& group : Heads::Groups()) {
+				std::vector<std::size_t> in;
+				for (std::size_t i = 0; i < heads.size(); ++i)
+					if (!heads[i].hidden && heads[i].group == group)
+						in.push_back(i);
+				if (in.empty())
 					continue;
-				std::string who;
-				for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
-				for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
-				ImGuiMCP::TextDisabled("%s %s", T("Used for:"), who.empty() ? T("(nothing set - add Races or HeadMeshes to its file)") : who.c_str());
-				ImGuiMCP::TextDisabled("%s %s", T("Saved to"), std::filesystem::path(h.file).filename().string().c_str());
-				ImGuiMCP::PushID(static_cast<int>(1000 + i));
-				if (Body(body, h.cfg, h.sex == 1, h.name + (h.sex == 1 ? " (women)" : "")))
-					h.cfg.save();
-				// 0.5.2: this head back to its own defaults (as shipped - Heads\Defaults - or as installed)
-				if (ImGuiMCP::SmallButton(T("This head back to its defaults")))
-					h.cfg.resetDefaults();
-				ImGuiMCP::PopID();
+				const std::string glabel = std::string(T(group.c_str())) + " (" + std::to_string(in.size()) + ")###grp" + std::to_string(gi++);
+				if (!ImGuiMCP::CollapsingHeader(glabel.c_str()))
+					continue;
+				ImGuiMCP::Indent();
+				for (auto i : in) {
+					auto&       h = heads[i];
+					std::string label = h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string()) + "###head" + std::to_string(i);
+					if (!ImGuiMCP::CollapsingHeader(label.c_str()))
+						continue;
+					std::string who;
+					for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
+					for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
+					ImGuiMCP::TextDisabled("%s %s", T("Used for:"), who.empty() ? T("(nothing set - add Races or HeadMeshes to its file)") : who.c_str());
+					ImGuiMCP::TextDisabled("%s %s", T("Saved to"), std::filesystem::path(h.file).filename().string().c_str());
+					ImGuiMCP::PushID(static_cast<int>(1000 + i));
+					if (Body(body, h.cfg, h.sex == 1, h.name + (h.sex == 1 ? " (women)" : "")))
+						h.cfg.save();
+					// 0.5.2: this head back to its own defaults (as shipped - Heads\Defaults - or as installed)
+					if (ImGuiMCP::SmallButton(T("This head back to its defaults")))
+						h.cfg.resetDefaults();
+					if (h.custom)   // 1.2.1: only a head added from the menu - the heads DeepFit ships stay
+						DeleteCustomButton(h);
+					ImGuiMCP::PopID();
+				}
+				ImGuiMCP::Unindent();
 			}
+			ImGuiMCP::Spacing();
+			CustomHeadFinder();
 		}
 
 		bool LipsBody(Config& c, bool)

@@ -40,11 +40,34 @@ struct HeadProfile
 	std::vector<RigBone>     rig;              // 1.1: [Rig] - bones DeepFit makes on a head that has none
 	float                    rigUnits = 8.0f;
 	bool                     hidden = false;   // 0.5.7: "Hidden = 1" - still used, but not shown in the menu
+	std::string              group;            // 1.2.1: "Group = ..." - the menu's folder (High Poly Head, the game's own heads...)
+	bool                     custom = false;   // 1.2.1: "Custom = 1" - added from the menu, and can be deleted there
 	Config                   cfg;          // its per-head settings (shared settings come from the main set)
+};
+
+// 1.2.1: a head in the load order that no head profile covers (a custom race's head - UBE and the like): its face mesh,
+// the races its head parts are for, and whether DeepFit has seen it on someone
+struct HeadCandidate
+{
+	std::string              name;   // its head part's editor ID (the first one, when several share the mesh)
+	std::string              mesh;   // its face mesh, as the head part names it, lower case ("actors\\character\\ube\\malehead.nif")
+	std::vector<std::string> races;  // race editor IDs, lower case
+	int                      sex = 0;   // 0 men, 1 women, -1 both
+	bool                     seen = false;
 };
 
 namespace Heads
 {
+	// 1.2.1: the menu's folders, in this order (any other Group a file names comes after these, custom heads last)
+	inline constexpr const char* kGroupHPH = "High Poly Head";
+	inline constexpr const char* kGroupGame = "The game's own heads";
+	inline constexpr const char* kGroupOther = "Other heads";
+	inline constexpr const char* kGroupCustom = "Custom heads";
+	std::vector<std::string>   Groups();                     // the groups the loaded profiles are in, in menu order
+	std::vector<HeadCandidate> Unsupported();                // every face head part no profile covers (reads the load order)
+	bool                       AddCustom(const HeadCandidate& c, std::string& file);   // writes Heads\Custom - <name>.ini
+	bool                       DeleteCustom(const std::string& file);                  // only a "Custom = 1" file
+	void                       NoteSeen(const std::string& headMesh);                   // a face mesh DeepFit looked at
 	void                      Load();                      // reads every profile (the main set must be loaded first)
 	std::vector<HeadProfile>& All();
 	int                       Generation();                // goes up on every Load (receivers then look again)

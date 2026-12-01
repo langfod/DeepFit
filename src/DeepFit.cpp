@@ -12,6 +12,31 @@
 #include "Heads.h"
 #include <iterator>
 
+// 1.2.1: finding another mod's DLL and its exports - the newer CommonLibSSE-NG brings in <Windows.h> itself (no
+// SKSE::WinAPI); the older one has its own wrappers
+namespace dfwin
+{
+#ifdef _WINDOWS_
+	inline HMODULE Module(const wchar_t* a_name) { return ::GetModuleHandleW(a_name); }
+	inline void*   Proc(HMODULE a_mod, const char* a_name) { return reinterpret_cast<void*>(::GetProcAddress(a_mod, a_name)); }
+#else
+	inline auto  Module(const wchar_t* a_name) { return GetModuleHandle(a_name); }   // (a macro there: SKSE::WinAPI::GetModuleHandle)
+	inline void* Proc(SKSE::WinAPI::HMODULE a_mod, const char* a_name) { return SKSE::WinAPI::GetProcAddress(a_mod, a_name); }
+#endif
+}
+
+// 1.2.1: a shape's shader (effect) property - the newer CommonLibSSE-NG names it shaderProperty, the older one keeps
+// it in properties[1] (kEffect)
+template <class G>
+inline RE::NiProperty* effectProperty(G* a_geo)
+{
+	auto& rd = a_geo->GetGeometryRuntimeData();
+	if constexpr (requires { rd.shaderProperty; })
+		return rd.shaderProperty.get();
+	else
+		return rd.properties[1].get();
+}
+
 // ---------------------------------------------------------------------------------------------
 // DeepFit
 //
@@ -968,6 +993,7 @@ namespace
 					mesh = hp->GetModel();
 			}
 			r.profile = Heads::Find(race, mesh, fem);
+			Heads::NoteSeen(mesh);   // 1.2.1: the menu's custom-head finder marks the heads seen in game
 			r.specs = specsFor(r.profile);
 			static std::unordered_set<FormID> told;   // once per actor, not on every 2 s retry of a head without the bones
 			if ((r.profile >= 0 || Config::get().debugLog) && told.insert(actor->GetFormID()).second)
@@ -2607,8 +2633,8 @@ namespace
 		static OSFaceStrandFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = GetModuleHandle(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSFaceStrandFn>(SKSE::WinAPI::GetProcAddress(m, "OStrands_FaceStrand"));
+			if (auto m = dfwin::Module(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSFaceStrandFn>(dfwin::Proc(m, "OStrands_FaceStrand"));
 			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
 		}
 		return fn;
@@ -2628,8 +2654,8 @@ namespace
 		static OSEmitFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = GetModuleHandle(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSEmitFn>(SKSE::WinAPI::GetProcAddress(m, "OStrands_Emit"));
+			if (auto m = dfwin::Module(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSEmitFn>(dfwin::Proc(m, "OStrands_Emit"));
 		}
 		return fn;
 	}
@@ -2641,8 +2667,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = GetModuleHandle(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(SKSE::WinAPI::GetProcAddress(m, "Anatomica_CumColour"));
+			if (auto m = dfwin::Module(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(dfwin::Proc(m, "Anatomica_CumColour"));
 		}
 		rgb[0] = 0.925f;
 		rgb[1] = 0.914f;
@@ -2661,8 +2687,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = GetModuleHandle(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(SKSE::WinAPI::GetProcAddress(m, "Anatomica_OralExpK"));
+			if (auto m = dfwin::Module(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(dfwin::Proc(m, "Anatomica_OralExpK"));
 		}
 		const float k = (fn && a) ? fn(a) : 0.6f;
 		return std::isfinite(k) ? std::clamp(k, 0.1f, 1.0f) : 0.6f;
@@ -5876,7 +5902,10 @@ namespace
 						continue;
 					const bool on = !DeepFit::MegaMouthNow();
 					DeepFit::SetMegaOverride(on ? 1 : 0);
-					RE::DebugNotification(on ? "DeepFit: mega mouth on" : "DeepFit: mega mouth off");
+					if (auto* vmn = BSScript::Internal::VirtualMachine::GetSingleton()) {   // 1.2.1: Debug.Notification (the newer CommonLib has no RE::DebugNotification)
+						BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
+						vmn->DispatchStaticCall("Debug", "Notification", MakeFunctionArguments(BSFixedString(on ? "DeepFit: mega mouth on" : "DeepFit: mega mouth off")), none);
+					}
 					logs::info("DeepFit: mega mouth {} (key)", on ? "on" : "off");
 				}
 			}
@@ -6209,16 +6238,16 @@ namespace
 					const std::filesystem::path full = std::filesystem::path("Data") / path;
 					const bool seen = std::filesystem::exists(full, ec);
 					const std::uintmax_t size = seen ? std::filesystem::file_size(full, ec) : 0;
-					std::string near;
+					std::string nearList;
 					int n = 0;
 					std::error_code ec2;
 					for (std::filesystem::directory_iterator it(full.parent_path(), ec2), end; !ec2 && it != end; it.increment(ec2)) {
 						const auto nm = it->path().filename().string();
 						if (nm.find("teeth") != std::string::npos && nm.ends_with(".nif") && n++ < 40)
-							near += nm + " ";
+							nearList += nm + " ";
 					}
 					logs::info("DeepFit: maw -   the file is {}seen in Data ({} bytes){}; teeth meshes the game sees there: {}", seen ? "" : "NOT ", size,
-						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), near.empty() ? "none" : near);
+						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), nearList.empty() ? "none" : nearList);
 					{   // the game's own file reader (loose or packed), as the mesh loader uses it
 						const auto bytes = readGameFile(hp->GetModel());
 						logs::info("DeepFit: maw -   the game's file reader gives {} bytes{}", bytes.size(), bytes.size() >= 20 ? std::string(" - starts \"") + std::string(bytes.data(), 20) + "\"" : std::string());
@@ -6476,7 +6505,7 @@ namespace
 				}
 			if (!mine)
 				return;
-			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get());
+			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(effectProperty(g));
 			if (!lsp || !lsp->material)
 				return;
 			if (BSTextureSet* want = gum ? nullptr : teeth ? teethTs : (tongue || tip) ? tongueTs : mawTs;
@@ -7403,7 +7432,7 @@ namespace
 					bones += std::format("{}{} ({:.1f} {:.1f} {:.1f})", i ? ", " : "", bn && bn->name.c_str() ? bn->name.c_str() : "(none)", bn ? bn->world.translate.x : 0.f, bn ? bn->world.translate.y : 0.f, bn ? bn->world.translate.z : 0.f);
 				}
 			std::string tex = "?";
-			if (auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().properties[BSGeometry::States::kEffect].get()); lsp && lsp->material)
+			if (auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(effectProperty(g)); lsp && lsp->material)
 				if (auto* ts = static_cast<BSLightingShaderMaterialBase*>(lsp->material)->textureSet.get())
 					if (const char* d = ts->GetTexturePath(BSTextureSet::Texture::kDiffuse))
 						tex = d;
@@ -8259,7 +8288,7 @@ namespace
 	std::atomic<int> g_snState{ 0 };   // 0 not tried, 1 asked, 2 no SkyrimNet
 	void registerSkyrimNet()
 	{
-		if (!GetModuleHandle(L"SkyrimNet.dll")) {
+		if (!dfwin::Module(L"SkyrimNet.dll")) {
 			g_snState = 2;
 			return;
 		}
