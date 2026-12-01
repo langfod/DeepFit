@@ -535,6 +535,7 @@ namespace
 	double                               g_loadedAt = -1e9;        // when the last save / new game finished loading (1.1.1: declared here)
 	double                               g_loadScreenAt = -1e9;    // 1.1.1: the last frame a loading screen was up (doors, fast travel, saves)
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
+	int scriptFunc(const char* cls, const char* name, std::uint32_t nargs, int argKind = 0);   // 1.1.1: see below
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
 	std::unordered_map<FormID, Partner>  g_partners;
 
@@ -2818,9 +2819,11 @@ namespace
 		if (!vm || cfg.critBellyMorph.empty())
 			return;
 		BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
-		vm->DispatchStaticCall("NiOverride", "SetBodyMorph",
+		if (scriptFunc("NiOverride", "SetBodyMorph", 4) == 1)   // (1.1.1)
+			vm->DispatchStaticCall("NiOverride", "SetBodyMorph",
 			MakeFunctionArguments(static_cast<TESObjectREFR*>(act), BSFixedString(cfg.critBellyMorph.c_str()), BSFixedString("DeepFit"), static_cast<float>(want)), none);
-		vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", MakeFunctionArguments(static_cast<TESObjectREFR*>(act)), none);
+		if (scriptFunc("NiOverride", "UpdateModelWeight", 1) == 1)
+			vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", MakeFunctionArguments(static_cast<TESObjectREFR*>(act)), none);
 	}
 	void finishFor(Receiver& r, Actor* act, float delta)
 	{
@@ -3111,6 +3114,8 @@ namespace
 		r.sendTimer = 0.05f;
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm)
+			return;
+		if (scriptFunc("MuFacialExpressionExtended", "SetExpressionByNameEx", 4) != 1)   // 1.1.1: an MFEE without it - nothing sent
 			return;
 		// 0.4.0: a swallow running down his throat, and a gag (the jaw drops a little, the throat tightens)
 		float extra[kMorphs] = {};
@@ -3865,28 +3870,44 @@ namespace
 	// 1.1.1: TNG's Papyrus functions only when they are really there, with the arguments DeepFit sends: a save loading,
 	// or a TNG whose TNG_PapyrusUtil has no such function (or other arguments), crashed the game inside the VM
 	// ("askTng" in a crash log on loading a save)
-	int tngFunc(const char* name, bool actorArg)   // 1 there, 0 not, -1 not known yet
+	// 1.1.1: a Papyrus global function DeepFit calls, only when it is really there with that many arguments. Calling one a
+	// mod does not have (TNG missing, an older MFEE without RegisterNewMorphData...) crashed the game inside its script
+	// machine (SkyrimSE.exe+125AC81 - askTng, mfeeRegister in crash logs). Known answers are kept; "not there" is looked
+	// at again now and then (a script can load later)
+	int scriptFunc(const char* cls, const char* name, std::uint32_t nargs, int argKind)   // argKind 1: an Actor first, 2: an Int first
 	{
+		static std::unordered_map<std::string, std::pair<int, double>> known;
+		const std::string key = std::string(cls) + "." + name;
+		if (auto it = known.find(key); it != known.end() && (it->second.first == 1 || g_clock - it->second.second < 30.0))
+			return it->second.first;
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm)
 			return -1;
+		int ok = 0;
 		BSTSmartPointer<BSScript::ObjectTypeInfo> info;
-		if (!vm->GetScriptObjectTypeNoLoad1(BSFixedString("TNG_PapyrusUtil"), info) || !info)
-			return 0;
-		auto* f = info->GetGlobalFuncIter();
-		for (std::uint32_t i = 0; f && i < info->GetNumGlobalFuncs(); ++i) {
-			auto* fn = f[i].func.get();
-			if (!fn || !fn->GetName().c_str() || _stricmp(fn->GetName().c_str(), name) != 0)
-				continue;
-			if (fn->GetParamCount() != 1)
-				return 0;
-			BSFixedString pn;
-			BSScript::TypeInfo pt;
-			fn->GetParam(0, pn, pt);
-			return (actorArg ? pt.IsObject() : pt.IsInt()) ? 1 : 0;
+		if (vm->GetScriptObjectTypeNoLoad1(BSFixedString(cls), info) && info) {
+			auto* f = info->GetGlobalFuncIter();
+			for (std::uint32_t i = 0; f && i < info->GetNumGlobalFuncs(); ++i) {
+				auto* fn = f[i].func.get();
+				if (!fn || !fn->GetName().c_str() || _stricmp(fn->GetName().c_str(), name) != 0)
+					continue;
+				ok = fn->GetParamCount() == nargs ? 1 : 0;
+				if (ok && argKind && nargs > 0) {
+					BSFixedString pn;
+					BSScript::TypeInfo pt;
+					fn->GetParam(0, pn, pt);
+					ok = (argKind == 1 ? pt.IsObject() : pt.IsInt()) ? 1 : 0;
+				}
+				break;
+			}
 		}
-		return 0;
+		const auto it = known.find(key);
+		if (it == known.end() || it->second.first != ok)
+			logs::info("DeepFit: {} ({} argument(s)) {}", key, nargs, ok ? "found" : "not found (that mod is not installed, or another version) - not called");
+		known[key] = { ok, g_clock };
+		return ok;
 	}
+	int tngFunc(const char* name, bool actorArg) { return scriptFunc("TNG_PapyrusUtil", name, 1, actorArg ? 1 : 2); }
 	bool gameSettled();
 	bool tngReady()
 	{
@@ -4547,10 +4568,25 @@ namespace
 	std::unordered_map<std::string, std::size_t> g_beardGiven;   // each beard file handed to MFEE: its size + a light checksum
 	bool g_beardForce = false;                                    // the Beards page's button: hand them over even if MFEE has them
 
+	bool gameSettled();
+	struct MfeePending
+	{
+		std::string base, ext;
+		ActorHandle actor;
+	};
+	std::vector<MfeePending> g_mfeePending;   // 1.1.1: beard files waiting for the game to settle before MFEE is asked
 	void mfeeRegister(const std::string& base, const std::string& ext, Actor* act)
 	{
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm || !act)
+			return;
+		// 1.1.1: never while a save loads or right after (its scripts start up then), and only with an MFEE that has it
+		if (!gameSettled()) {
+			if (std::none_of(g_mfeePending.begin(), g_mfeePending.end(), [&](const MfeePending& p) { return p.ext == ext && p.base == base; }))
+				g_mfeePending.push_back({ base, ext, act->GetHandle() });
+			return;
+		}
+		if (scriptFunc("MuFacialExpressionExtended", "RegisterNewMorphData", 2) != 1)
 			return;
 		const ActorHandle h = act->GetHandle();
 		const std::string what = ext;
@@ -4563,7 +4599,8 @@ namespace
 			if (!vm2 || !a)
 				return;
 			BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
-			vm2->DispatchStaticCall("MuFacialExpressionExtended", "InitialMorphData", MakeFunctionArguments(static_cast<Actor*>(a.get())), none);
+			if (scriptFunc("MuFacialExpressionExtended", "InitialMorphData", 1) == 1)
+				vm2->DispatchStaticCall("MuFacialExpressionExtended", "InitialMorphData", MakeFunctionArguments(static_cast<Actor*>(a.get())), none);
 		}));
 		vm->DispatchStaticCall("MuFacialExpressionExtended", "RegisterNewMorphData", MakeFunctionArguments(BSFixedString(base.c_str()), BSFixedString(ext.c_str())), cb);
 	}
@@ -7847,6 +7884,13 @@ void DeepFit::OnFrame(float delta)
 		hideTestShaft();
 	if (auto* ui = UI::GetSingleton(); ui && ui->IsMenuOpen("Loading Menu"))   // 1.1.1
 		g_loadScreenAt = g_clock;
+	if (!g_mfeePending.empty() && gameSettled() && g_clock - g_loadScreenAt > 3.0) {   // 1.1.1: beard files held back during a load
+		auto pend = std::move(g_mfeePending);
+		g_mfeePending.clear();
+		for (auto& p : pend)
+			if (auto a = p.actor.get())
+				mfeeRegister(p.base, p.ext, a.get());
+	}
 	if (g_tngAsk.load() && tngReady()) {   // 1.1.1: once TNG's functions are known to be there (and no save is loading)
 		g_tngAsk = false;
 		askTng();
@@ -8217,6 +8261,8 @@ namespace
 				if (!vm)
 					return;
 				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb;
+				if (scriptFunc("SkyrimNetApi", "RegisterDecorator", 3) != 1)   // 1.1.1: only with a SkyrimNet that has it
+					return;
 				vm->DispatchStaticCall("SkyrimNetApi", "RegisterDecorator",
 					RE::MakeFunctionArguments(RE::BSFixedString("deepfit_maw"), RE::BSFixedString("DeepFitNative"), RE::BSFixedString("MawText")), cb);
 				g_snState = 1;
