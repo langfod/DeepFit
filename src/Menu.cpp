@@ -47,7 +47,7 @@ namespace DeepFit::Menu
 					en.clear();
 				}
 			}
-			logs::info("DeepFit: {} menu lines translated ({})", g_tr.size(), lang);
+			SPDLOG_INFO("DeepFit: {} menu lines translated ({})", g_tr.size(), lang);
 		}
 
 		const char* T(const char* en)
@@ -130,7 +130,7 @@ namespace DeepFit::Menu
 				out << l << "\r\n";
 			g_mfeeChanged = true;
 			g_mfeeRead = false;
-			logs::info("DeepFit: MFEE's Max set to {:.0f} in its ini (after a restart)", v);
+			SPDLOG_INFO("DeepFit: MFEE's Max set to {:.0f} in its ini (after a restart)", v);
 		}
 
 		// 0.5.2: a preset drop-down on each section of a page, for that head (men's, women's or a head profile): the built-in
@@ -281,7 +281,7 @@ namespace DeepFit::Menu
 						Config t = c;
 						if (t.loadFile(SectionDir(section) + "/" + n + ".ini", true)) {
 							take(t);
-							logs::info("DeepFit: section preset \"{}\" ({}, {}) loaded", n, section, g_sec.head);
+							SPDLOG_INFO("DeepFit: section preset \"{}\" ({}, {}) loaded", n, section, g_sec.head);
 						}
 					}
 				ImGuiMCP::EndCombo();
@@ -299,7 +299,7 @@ namespace DeepFit::Menu
 				for (auto& [k, v] : c.keyValues(true))
 					if (std::find(s.keys.begin(), s.keys.end(), k) != s.keys.end())
 						out << k << " = " << v << "\r\n";
-				logs::info("DeepFit: section preset \"{}\" ({}, {}) saved", ui.name, section, g_sec.head);
+				SPDLOG_INFO("DeepFit: section preset \"{}\" ({}, {}) saved", ui.name, section, g_sec.head);
 				ui.name[0] = 0;
 				ui.looked = false;
 			}
@@ -434,7 +434,7 @@ namespace DeepFit::Menu
 				if (ImGuiMCP::Button(n.c_str())) {
 					if (c.loadFile(PresetDir(fem) + "/" + n + ".ini", true)) {
 						ch = true;
-						logs::info("DeepFit: preset \"{}\" loaded ({})", n, fem ? "women" : "men");
+						SPDLOG_INFO("DeepFit: preset \"{}\" loaded ({})", n, fem ? "women" : "men");
 					}
 				}
 			}
@@ -451,7 +451,7 @@ namespace DeepFit::Menu
 				std::error_code ec;
 				std::filesystem::create_directories(PresetDir(fem), ec);
 				if (c.saveTo(PresetDir(fem) + "/" + n + ".ini", true))
-					logs::info("DeepFit: preset \"{}\" saved ({})", n, fem ? "women" : "men");
+					SPDLOG_INFO("DeepFit: preset \"{}\" saved ({})", n, fem ? "women" : "men");
 				looked[fem] = false;
 				name[fem][0] = 0;
 			}
@@ -1613,7 +1613,7 @@ namespace DeepFit::Menu
 	void Register()
 	{
 		if (!SKSEMenuFramework::IsInstalled()) {
-			logs::info("DeepFit: SKSE Menu Framework not found - settings in DeepFit.ini");
+			SPDLOG_INFO("DeepFit: SKSE Menu Framework not found - settings in DeepFit.ini");
 			return;
 		}
 		// 0.4.4: a page each, in this order
@@ -1630,6 +1630,6 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Race defaults", DrawRaceMaws);   // 0.6.9k
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
 		SKSEMenuFramework::AddSectionItem("Info", DrawInfo);
-		logs::info("DeepFit: settings pages added to the SKSE Menu Framework");
+		SPDLOG_INFO("DeepFit: settings pages added to the SKSE Menu Framework");
 	}
 }

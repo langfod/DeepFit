@@ -54,9 +54,9 @@ Building
 Requirements:
 
 Windows with Visual Studio 2022 (MSVC, C++23)
-xmake 2.8.2 or newer
+xmake 3.0.0 or newer
 
-CommonLibSSE-NG comes from xrepo (no submodules); SKSE Menu Framework's header is in extern/SKSEMenuFramework.
+CommonLibSSE-NG (v17.0.0) is a git submodule in extern/CommonLibSSE-NG (clone with --recurse-submodules, or run git submodule update --init); xmake fetches its other dependencies (commonlib-shared, spdlog, DirectXMath) itself. SKSE Menu Framework's header is in extern/SKSEMenuFramework.
 
 xmake f -m releasedbg
 xmake

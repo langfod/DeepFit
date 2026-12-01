@@ -166,7 +166,7 @@ namespace Heads
 				h.cfg.isFemale = false;
 				h.cfg.ownFile = h.file;
 				h.cfg.loadFile(h.file, true);
-				logs::info("DeepFit: head profile \"{}\" ({} races, {} head meshes, {} bones) from {}", h.name, h.races.size(), h.meshes.size(), h.bones.size(),
+				SPDLOG_INFO("DeepFit: head profile \"{}\" ({} races, {} head meshes, {} bones) from {}", h.name, h.races.size(), h.meshes.size(), h.bones.size(),
 					p.filename().string());
 				heads.push_back(std::move(h));
 			}

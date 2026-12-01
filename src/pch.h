@@ -11,4 +11,4 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
-namespace logs = SKSE::log;
+#include <spdlog/spdlog.h>
