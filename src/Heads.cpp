@@ -184,7 +184,7 @@ namespace Heads
 					          n.find("vanilla") != std::string::npos        ? Heads::kGroupGame :
 					                                                          Heads::kGroupOther;
 				}
-				logs::info("DeepFit: head profile \"{}\" ({} races, {} head meshes, {} bones) from {}", h.name, h.races.size(), h.meshes.size(), h.bones.size(),
+				SPDLOG_INFO("DeepFit: head profile \"{}\" ({} races, {} head meshes, {} bones) from {}", h.name, h.races.size(), h.meshes.size(), h.bones.size(),
 					p.filename().string());
 				heads.push_back(std::move(h));
 			}
@@ -389,7 +389,7 @@ namespace Heads
 		  << "[Bones]\n\n"
 		  << "[Settings]\n";
 		file = p.string();
-		logs::info("DeepFit: custom head \"{}\" added ({} races) - {}", c.name, c.races.size(), p.filename().string());
+		SPDLOG_INFO("DeepFit: custom head \"{}\" added ({} races) - {}", c.name, c.races.size(), p.filename().string());
 		return true;
 	}
 
@@ -400,7 +400,7 @@ namespace Heads
 			return false;
 		std::error_code ec;
 		const bool      ok = std::filesystem::remove(file, ec);
-		logs::info("DeepFit: custom head \"{}\" {}", h.name, ok ? "deleted" : "could not be deleted");
+		SPDLOG_INFO("DeepFit: custom head \"{}\" {}", h.name, ok ? "deleted" : "could not be deleted");
 		return ok;
 	}
 }

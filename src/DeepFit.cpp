@@ -12,33 +12,6 @@
 #include "Heads.h"
 #include <iterator>
 
-// 1.2.1: finding another mod's DLL and its exports - the newer CommonLibSSE-NG brings in <Windows.h> itself (no
-// SKSE::WinAPI); the older one has its own wrappers
-namespace dfwin
-{
-#ifdef _WINDOWS_
-	inline HMODULE Module(const wchar_t* a_name) { return ::GetModuleHandleW(a_name); }
-	inline void*   Proc(HMODULE a_mod, const char* a_name) { return reinterpret_cast<void*>(::GetProcAddress(a_mod, a_name)); }
-#else
-	inline auto  Module(const wchar_t* a_name) { return GetModuleHandle(a_name); }   // (a macro there: SKSE::WinAPI::GetModuleHandle)
-	inline void* Proc(SKSE::WinAPI::HMODULE a_mod, const char* a_name) { return SKSE::WinAPI::GetProcAddress(a_mod, a_name); }
-#endif
-}
-
-// 1.2.1: a shape's shader (effect) property - the newer CommonLibSSE-NG names it shaderProperty, the older one keeps
-// it in properties[1] (kEffect)
-template <class G>
-inline RE::NiProperty* effectProperty(G* a_geo)
-{
-	auto& rd = a_geo->GetGeometryRuntimeData();
-	if constexpr (requires { rd.shaderProperty; })
-		return rd.shaderProperty.get();
-	else
-		return rd.properties[1].get();
-}
-
-// ---------------------------------------------------------------------------------------------
-// DeepFit
 //
 // Every frame, for every loaded actor that has the SMP Head mouth bones, find the schlong meshes
 // of nearby actors, skin their vertices on the CPU (so TNG scaling/bending and the real mesh
@@ -704,7 +677,7 @@ namespace
 			src->SendEvent(&ev);
 		}
 		if (Config::get().debugLog)
-			logs::info("DeepFit: {} - {}", a_name, a_text);
+			SPDLOG_DEBUG("DeepFit: {} - {}", a_name, a_text);
 	}
 
 	// 0.6.5: who is in an OStim / SexLab scene - only they are fitted (SceneOnly)
@@ -728,10 +701,10 @@ namespace
 				static bool told = false;
 				if (!told && (g_sceneFac[0] || g_sceneFac[3])) {
 					told = true;
-					logs::info("DeepFit: scenes are read from{}{}", g_sceneFac[0] ? " OStim" : "", g_sceneFac[3] ? " SexLab" : "");
+					SPDLOG_INFO("DeepFit: scenes are read from{}{}", g_sceneFac[0] ? " OStim" : "", g_sceneFac[3] ? " SexLab" : "");
 				} else if (!told && g_clock > 60.0) {
 					told = true;
-					logs::warn("DeepFit: neither OStim nor SexLab found - with \"Only in OStim / SexLab scenes\" on, no mouth is fitted");
+					SPDLOG_WARN("DeepFit: neither OStim nor SexLab found - with \"Only in OStim / SexLab scenes\" on, no mouth is fitted");
 				}
 			}
 		}
@@ -946,9 +919,9 @@ namespace
 			if (live && !stale)
 				return &r;
 			if (Config::get().debugLog && stale)
-				logs::info("DeepFit: {:08X}'s face is drawn with other lip bones than DeepFit had - finding them again", actor->GetFormID());
+				SPDLOG_DEBUG("DeepFit: {:08X}'s face is drawn with other lip bones than DeepFit had - finding them again", actor->GetFormID());
 			else if (Config::get().debugLog)
-				logs::info("DeepFit: {:08X}'s face was rebuilt - finding the mouth bones again", actor->GetFormID());
+				SPDLOG_DEBUG("DeepFit: {:08X}'s face was rebuilt - finding the mouth bones again", actor->GetFormID());
 			r.found = 0;
 			r.checked = false;
 		}
@@ -974,7 +947,7 @@ namespace
 		auto headObj = root->GetObjectByName("NPC Head [Head]");
 		if (!headObj) {
 			if (Config::get().debugLog && actor->IsPlayerRef())
-				logs::info("DeepFit: player 3D has no 'NPC Head [Head]' node yet");
+				SPDLOG_INFO("DeepFit: player 3D has no 'NPC Head [Head]' node yet");
 			return nullptr;
 		}
 		r.head = NiPointer<NiAVObject>(headObj);
@@ -997,7 +970,7 @@ namespace
 			r.specs = specsFor(r.profile);
 			static std::unordered_set<FormID> told;   // once per actor, not on every 2 s retry of a head without the bones
 			if ((r.profile >= 0 || Config::get().debugLog) && told.insert(actor->GetFormID()).second)
-				logs::info("DeepFit: {:08X} race {} head {} - {}", actor->GetFormID(), race, mesh,
+				SPDLOG_DEBUG("DeepFit: {:08X} race {} head {} - {}", actor->GetFormID(), race, mesh,
 					r.profile >= 0 ? "head profile \"" + Heads::All()[r.profile].name + "\"" : std::string("DeepFit's own bones"));
 		}
 		std::unordered_set<const NiAVObject*> skin;   // 0.4.9: a copy his face is skinned to beats one it is not
@@ -1062,7 +1035,7 @@ namespace
 				}
 				r.rigUnits = hp.rigUnits;
 				if (r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid)
-					logs::info("DeepFit: receiver {:08X} - its head has no mouth bones: DeepFit's own {} ({}), moved through its rig morphs",
+					SPDLOG_INFO("DeepFit: receiver {:08X} - its head has no mouth bones: DeepFit's own {} ({}), moved through its rig morphs",
 						actor->GetFormID(), r.rig.size(), hp.name);
 			}
 		}
@@ -1102,17 +1075,17 @@ namespace
 				r.jawBoneDeg = hp.jawBoneDeg;
 				r.jawSetValid = false;
 				r.jawSign = 0.0f;
-				logs::info("DeepFit: receiver {:08X} opens with its jaw bone ({}) - no lip bones", actor->GetFormID(), hp.jawBone);
+				SPDLOG_INFO("DeepFit: receiver {:08X} opens with its jaw bone ({}) - no lip bones", actor->GetFormID(), hp.jawBone);
 				return &r;
 			}
 		}
 		if (r.found == 0 || !r.bones[kUpperCenter].valid || !r.bones[kBottomCenter].valid) {
 			if (Config::get().debugLog && actor->IsPlayerRef())
-				logs::info("DeepFit: player head found but only {} mouth bones matched (need Upper/Bottom Lip Center)", r.found);
+				SPDLOG_DEBUG("DeepFit: player head found but only {} mouth bones matched (need Upper/Bottom Lip Center)", r.found);
 			r.found = 0;
 			return nullptr;
 		}
-		logs::info("DeepFit: receiver {:08X} has {} mouth bones", actor->GetFormID(), r.found);
+		SPDLOG_INFO("DeepFit: receiver {:08X} has {} mouth bones", actor->GetFormID(), r.found);
 		return &r;
 	}
 
@@ -1167,7 +1140,7 @@ namespace
 					if (gn.find(bad) != std::string::npos) {
 						any = false;
 						if (Config::get().debugLog && !p.told)
-							logs::info("DeepFit: {} is not the shaft - not read", geom->name.c_str() ? geom->name.c_str() : "?");
+							SPDLOG_DEBUG("DeepFit: {} is not the shaft - not read", geom->name.c_str() ? geom->name.c_str() : "?");
 						break;
 					}
 			}
@@ -1179,7 +1152,7 @@ namespace
 					if (up->GetAppCulled()) {
 						any = false;
 						if (Config::get().debugLog)
-							logs::info("DeepFit: {} is hidden - not read as his schlong", geom->name.c_str() ? geom->name.c_str() : "?");
+							SPDLOG_DEBUG("DeepFit: {} is hidden - not read as his schlong", geom->name.c_str() ? geom->name.c_str() : "?");
 						break;
 					}
 				}
@@ -1296,7 +1269,7 @@ namespace
 				const float a = offBones(shape), b = offBones(alt);
 				if (!alt.verts.empty() && (shape.verts.empty() || b < a * 0.7f)) {
 					if (Config::get().debugLog)
-						logs::info("DeepFit: {} numbers its bones per partition ({} partitions; {:.1f} from its bones read that way, {:.1f} the other)",
+						SPDLOG_DEBUG("DeepFit: {} numbers its bones per partition ({} partitions; {:.1f} from its bones read that way, {:.1f} the other)",
 							geom->name.c_str() ? geom->name.c_str() : "?", sp->numPartitions, b, a);
 					shape = std::move(alt);
 				}
@@ -1310,12 +1283,12 @@ namespace
 					}
 				p.drawnOther += other;
 				if (other && Config::get().debugLog)
-					logs::info("DeepFit: {} is drawn with other bones than it names ({} of {}) - read as it is drawn",
+					SPDLOG_DEBUG("DeepFit: {} is drawn with other bones than it names ({} of {}) - read as it is drawn",
 						geom->name.c_str() ? geom->name.c_str() : "?", other, nb);
 			}
 			if (!shape.verts.empty()) {
 				if (Config::get().debugLog)   // 0.4.2: which parts of him are read
-					logs::info("DeepFit: reading {} ({} of its {} vertices)", geom->name.c_str() ? geom->name.c_str() : "?", shape.verts.size(), sp->vertexCount);
+					SPDLOG_DEBUG("DeepFit: reading {} ({} of its {} vertices)", geom->name.c_str() ? geom->name.c_str() : "?", shape.verts.size(), sp->vertexCount);
 				p.shapes.push_back(std::move(shape));
 			}
 		});
@@ -1408,7 +1381,7 @@ namespace
 				p.source = "his mesh (schlong bones found by name)";
 			if (Config::get().debugLog && (p.shapes.size() != before || (p.shapes.empty() && !p.told))) {
 				p.told = true;
-				logs::info("DeepFit: partner {:08X} ({}) shaft shapes {} ({} skinned shapes looked at, {} weighted to NPC Genitals01-06)",
+				SPDLOG_DEBUG("DeepFit: partner {:08X} ({}) shaft shapes {} ({} skinned shapes looked at, {} weighted to NPC Genitals01-06)",
 					actor->GetFormID(), actor->GetDisplayFullName(), p.shapes.size(), p.looked, p.genital);
 			}
 		}
@@ -1481,7 +1454,7 @@ namespace
 				tubePoints(p, p.world);
 			}
 			if (method != p.method && Config::get().debugLog)
-				logs::info("DeepFit: shaft from {} ({} points, thickness {:.1f} across; the skinned mesh sits {:.1f} from his bones){}",
+				SPDLOG_DEBUG("DeepFit: shaft from {} ({} points, thickness {:.1f} across; the skinned mesh sits {:.1f} from his bones){}",
 					method == 0 ? "his mesh" : "his bone line", p.world.size(), p.radius * 2.0f, off < 1e8f ? off : -1.0f,
 					method == 1 ? " - the mesh reads wrong here, the bones are used" : "");
 			p.method = method;
@@ -1559,7 +1532,7 @@ namespace
 			if (cfg.debugLog && !r.toldFrame) {
 				r.toldFrame = true;
 				const NiPoint3 hx = norm(H.rotate * NiPoint3(1, 0, 0)), hy = norm(H.rotate * NiPoint3(0, 1, 0)), hz = norm(H.rotate * NiPoint3(0, 0, 1));
-				logs::info("DeepFit: face axes from the mouth (right/forward/up) against the head bone's x/y/z: right {:.2f}/{:.2f}/{:.2f}, forward {:.2f}/{:.2f}/{:.2f}, up {:.2f}/{:.2f}/{:.2f}",
+				SPDLOG_DEBUG("DeepFit: face axes from the mouth (right/forward/up) against the head bone's x/y/z: right {:.2f}/{:.2f}/{:.2f}, forward {:.2f}/{:.2f}/{:.2f}, up {:.2f}/{:.2f}/{:.2f}",
 					dot(X, hx), dot(X, hy), dot(X, hz), dot(Y, hx), dot(Y, hy), dot(Y, hz), dot(Z, hx), dot(Z, hy), dot(Z, hz));
 			}
 		}
@@ -2032,12 +2005,12 @@ namespace
 					}
 				}
 				if (nearest)
-					logs::info("DeepFit: nearest shaft point {:.1f} from the mouth centre (right {:.1f}, forward {:.1f}, up {:.1f}); lips {:.1f} apart",
+					SPDLOG_DEBUG("DeepFit: nearest shaft point {:.1f} from the mouth centre (right {:.1f}, forward {:.1f}, up {:.1f}); lips {:.1f} apart",
 						std::sqrt(best), nearest->x, nearest->y, nearest->z,
 						(r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid) ? len(rest[kUpperCenter] - rest[kBottomCenter]) : -1.0f);
 			}
 			if (cfg.debugLog && g_logTimer > 1.0f)
-				logs::info("DeepFit: mouth - shaft {:.2f} tall, {:.2f} wide at the lips, tip {:.1f} deep | jaw {:.0f} round {:.0f} widen {:.0f} throat {:.0f}/{:.0f}/{:.0f} bands {:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}{}",
+				SPDLOG_DEBUG("DeepFit: mouth - shaft {:.2f} tall, {:.2f} wide at the lips, tip {:.1f} deep | jaw {:.0f} round {:.0f} widen {:.0f} throat {:.0f}/{:.0f}/{:.0f} bands {:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}{}",
 					height, width, depth, r.morph[0], r.morph[1], r.morph[2], r.morph[3], r.morph[4], r.morph[5],
 					r.morph[kBand0], r.morph[kBand0 + 1], r.morph[kBand0 + 2], r.morph[kBand0 + 3], r.morph[kBand0 + 4],
 					r.morph[kBand0 + 5], r.morph[kBand0 + 6], r.morph[kBand0 + 7], r.morph[kBand0 + 8], r.morph[kBand0 + 9],
@@ -2292,7 +2265,7 @@ namespace
 		}
 
 		if (cfg.debugLog && g_logTimer > 1.0f) {
-			logs::info("DeepFit: shaft verts {} | upper {:.2f} lower {:.2f} cornerL {:.2f} nose {:.2f} throat {:.2f}/{:.2f}/{:.2f}",
+			SPDLOG_DEBUG("DeepFit: shaft verts {} | upper {:.2f} lower {:.2f} cornerL {:.2f} nose {:.2f} throat {:.2f}/{:.2f}/{:.2f}",
 				shaft.size(), r.bones[0].cur, r.bones[3].cur, r.bones[6].cur, r.bones[8].cur, r.bones[9].cur, r.bones[10].cur, r.bones[11].cur);
 		}
 	}
@@ -2378,7 +2351,7 @@ namespace
 			const int v = a_event->numArg < -0.5f ? -1 : (a_event->numArg > 0.5f ? 1 : 0);
 			if (name == "DeepFit_MegaMouth") {
 				g_megaOverride = v;
-				logs::info("DeepFit: mega mouth {} (mod event)", v < 0 ? "back to the setting" : (v ? "on" : "off"));
+				SPDLOG_INFO("DeepFit: mega mouth {} (mod event)", v < 0 ? "back to the setting" : (v ? "on" : "off"));
 			} else if (name == "DeepFit_Gulp" || name == "DeepFit_Gag" || name == "DeepFit_Shape") {   // 0.4.0: from Anatomica, sender = him
 				auto* who = a_event->sender ? a_event->sender->As<Actor>() : nullptr;
 				if (who) {
@@ -2410,7 +2383,7 @@ namespace
 				}
 			} else if (name == "DeepFit_Mouth") {
 				g_mouthOverride = v;
-				logs::info("DeepFit: opening the mouth {} (mod event)", v < 0 ? "back to the setting" : (v ? "on" : "off"));
+				SPDLOG_INFO("DeepFit: opening the mouth {} (mod event)", v < 0 ? "back to the setting" : (v ? "on" : "off"));
 			}
 			return BSEventNotifyControl::kContinue;
 		}
@@ -2449,7 +2422,7 @@ namespace
 		if (k.files.empty() && (kind == "gulp" || kind == "gag"))   // 0.6.9l: Anatomica's gag sounds too, when DeepFit has none
 			scan("Anatomica");
 		std::sort(k.files.begin(), k.files.end());
-		logs::info("DeepFit: {} sound file(s) for \"{}\"", k.files.size(), kind);
+		SPDLOG_INFO("DeepFit: {} sound file(s) for \"{}\"", k.files.size(), kind);
 		return k;
 	}
 
@@ -2639,9 +2612,9 @@ namespace
 		static OSFaceStrandFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = dfwin::Module(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSFaceStrandFn>(dfwin::Proc(m, "OStrands_FaceStrand"));
-			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
+			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSFaceStrandFn>(REX::W32::GetProcAddress(m, "OStrands_FaceStrand"));
+			SPDLOG_INFO("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
 		}
 		return fn;
 	}
@@ -2660,8 +2633,8 @@ namespace
 		static OSEmitFn fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = dfwin::Module(L"0_OStrands.dll"))
-				fn = reinterpret_cast<OSEmitFn>(dfwin::Proc(m, "OStrands_Emit"));
+			if (auto m = REX::W32::GetModuleHandleW(L"0_OStrands.dll"))
+				fn = reinterpret_cast<OSEmitFn>(REX::W32::GetProcAddress(m, "OStrands_Emit"));
 		}
 		return fn;
 	}
@@ -2673,8 +2646,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = dfwin::Module(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(dfwin::Proc(m, "Anatomica_CumColour"));
+			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_CumColour"));
 		}
 		rgb[0] = 0.925f;
 		rgb[1] = 0.914f;
@@ -2693,8 +2666,8 @@ namespace
 		static Fn   fn = nullptr;
 		if (!tried) {
 			tried = true;
-			if (auto m = dfwin::Module(L"AnatomicaMenu.dll"))
-				fn = reinterpret_cast<Fn>(dfwin::Proc(m, "Anatomica_OralExpK"));
+			if (auto m = REX::W32::GetModuleHandleW(L"AnatomicaMenu.dll"))
+				fn = reinterpret_cast<Fn>(REX::W32::GetProcAddress(m, "Anatomica_OralExpK"));
 		}
 		const float k = (fn && a) ? fn(a) : 0.6f;
 		return std::isfinite(k) ? std::clamp(k, 0.1f, 1.0f) : 0.6f;
@@ -2831,7 +2804,7 @@ namespace
 			}
 		}
 		if (cfg.debugLog)
-			logs::info("DeepFit: a finish in his mouth ({:.1f} loads in {} pulses, {}{}{}{}; full {:.1f}, practice {:.2f})", r.finishLoads, r.pulsesLeft,
+			SPDLOG_DEBUG("DeepFit: a finish in his mouth ({:.1f} loads in {} pulses, {}{}{}{}; full {:.1f}, practice {:.2f})", r.finishLoads, r.pulsesLeft,
 				r.finishDeep ? "deep - down his throat" : "in his mouth", r.spit ? ", spat out" : "", r.show ? ", shown first" : "", r.choke ? ", he chokes" : "",
 				r.fullness, r.expK);
 	}
@@ -3178,7 +3151,7 @@ namespace
 			vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
 			if (!r.toldMouth && cfg.debugLog) {
 				r.toldMouth = true;
-				logs::info("DeepFit: driving the mouth morphs through MFEE ({}...)", kMorphNames[m]);
+				SPDLOG_DEBUG("DeepFit: driving the mouth morphs through MFEE ({}...)", kMorphNames[m]);
 			}
 		}
 		// 0.5.4: his beards over the lip bones, as far as each bone moved (out or in)
@@ -3474,7 +3447,7 @@ namespace
 						std::strstr(g->parent->name.c_str(), "FaceGen"))
 						geos += std::string(g->name.c_str()) + ", ";
 				});
-				logs::info("DeepFit: {:08X}'s head parts: {}| his face's meshes: {}", act->GetFormID(), parts, geos);
+				SPDLOG_DEBUG("DeepFit: {:08X}'s head parts: {}| his face's meshes: {}", act->GetFormID(), parts, geos);
 				(void)mhp;
 			}
 		}
@@ -3486,7 +3459,7 @@ namespace
 				r.dfMouth = NiPointer<BSGeometry>(geo);
 				geo->SetAppCulled(!r.inScene);
 				if (Config::get().debugLog)
-					logs::info("DeepFit: DeepFit's human mouth found on him ({} bones) - shown in scenes only", nb);
+					SPDLOG_DEBUG("DeepFit: DeepFit's human mouth found on him ({} bones) - shown in scenes only", nb);
 			}
 			if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || !rigMouthBones(nb))
 				return;
@@ -3517,7 +3490,7 @@ namespace
 					}
 					r.throatSet = true;
 					if (Config::get().debugLog)
-						logs::info("DeepFit: {} - its throat follows the shaft ({} bones, from {:.1f}/{:.1f}/{:.1f})", geo->name.c_str() ? geo->name.c_str() : "?", kThroatN,
+						SPDLOG_DEBUG("DeepFit: {} - its throat follows the shaft ({} bones, from {:.1f}/{:.1f}/{:.1f})", geo->name.c_str() ? geo->name.c_str() : "?", kThroatN,
 							r.throatC[0].x, r.throatC[0].y, r.throatC[0].z);
 				}
 				NiNode* want = (ti >= 0 && ti < kThroatN) ? r.throatNodes[ti].get() :
@@ -3528,7 +3501,7 @@ namespace
 				si->bones[i] = want;
 				si->boneWorldTransforms[i] = &want->world;
 				if (Config::get().debugLog && i == 2)
-					logs::info("DeepFit: {} - its lower gums follow his jaw bones and its tongue the shaft", geo->name.c_str() ? geo->name.c_str() : "?");
+					SPDLOG_DEBUG("DeepFit: {} - its lower gums follow his jaw bones and its tongue the shaft", geo->name.c_str() ? geo->name.c_str() : "?");
 			}
 		});
 	}
@@ -3637,7 +3610,7 @@ namespace
 			if (std::find_if(r.mawTeethCulled.begin(), r.mawTeethCulled.end(), [&](auto& x) { return x.get() == o; }) == r.mawTeethCulled.end()) {
 				r.mawTeethCulled.emplace_back(o);
 				if (cfg.debugLog)
-					logs::info("DeepFit: {} hidden for the scene", nm);
+					SPDLOG_DEBUG("DeepFit: {} hidden for the scene", nm);
 			}
 			o->SetAppCulled(true);
 		});
@@ -3716,7 +3689,7 @@ namespace
 						std::string names;
 						for (std::uint32_t i = 0; i < si->skinData->bones; ++i)
 							names += std::string(i ? ", " : "") + (si->bones[i] ? (si->bones[i]->name.c_str() ? si->bones[i]->name.c_str() : "(unnamed)") : "(none)");
-						logs::info("DeepFit: {} - its bones: {}", geo->name.c_str() ? geo->name.c_str() : "?", names);
+						SPDLOG_DEBUG("DeepFit: {} - its bones: {}", geo->name.c_str() ? geo->name.c_str() : "?", names);
 					}
 					if (!ours && !onHead(si->bones[0]))
 						return;
@@ -3731,7 +3704,7 @@ namespace
 						si->bones[i] = r.teethHideNode.get();
 						si->boneWorldTransforms[i] = &r.teethHideNode->world;
 						if (cfg.debugLog)
-							logs::info("DeepFit: {} - its teeth (bone {}) hidden for the scene - the tongue stays", geo->name.c_str() ? geo->name.c_str() : "?", i);
+							SPDLOG_DEBUG("DeepFit: {} - its teeth (bone {}) hidden for the scene - the tongue stays", geo->name.c_str() ? geo->name.c_str() : "?", i);
 					}
 				});
 				for (auto& h : r.teethSlots)
@@ -3743,7 +3716,7 @@ namespace
 		}
 		if (!r.teethBones.empty()) {
 			if (cfg.debugLog && r.teethHidden.empty())
-				logs::info("DeepFit: his teeth hidden for the scene (their own bone - the tongue stays)");
+				SPDLOG_DEBUG("DeepFit: his teeth hidden for the scene (their own bone - the tongue stays)");
 			for (auto& o : r.teethHidden)   // (a part hidden before the bone was found)
 				if (o)
 					o->SetAppCulled(false);
@@ -3775,7 +3748,7 @@ namespace
 			geo->SetAppCulled(true);
 			r.teethHidden.emplace_back(geo);
 			if (cfg.debugLog)
-				logs::info("DeepFit: {} hidden for the scene", geo->name.c_str() ? geo->name.c_str() : "?");
+				SPDLOG_DEBUG("DeepFit: {} hidden for the scene", geo->name.c_str() ? geo->name.c_str() : "?");
 		});
 	}
 
@@ -3879,7 +3852,7 @@ namespace
 			});
 			if (cfg.debugLog && !r.teethTold) {
 				r.teethTold = true;
-				logs::info("DeepFit: {:08X} skinned parts: {} - {} teeth weights moved to DeepFit Teeth", act->GetFormID(), seen, r.teethHooks.size());
+				SPDLOG_DEBUG("DeepFit: {:08X} skinned parts: {} - {} teeth weights moved to DeepFit Teeth", act->GetFormID(), seen, r.teethHooks.size());
 			}
 		}
 		// down and back in his face's own axes, as his head bone's local offset
@@ -3951,7 +3924,7 @@ namespace
 		}
 		const auto it = known.find(key);
 		if (it == known.end() || it->second.first != ok)
-			logs::info("DeepFit: {} ({} argument(s)) {}", key, nargs, ok ? "found" : "not found (that mod is not installed, or another version) - not called");
+			SPDLOG_INFO("DeepFit: {} ({} argument(s)) {}", key, nargs, ok ? "found" : "not found (that mod is not installed, or another version) - not called");
 		known[key] = { ok, g_clock };
 		return ok;
 	}
@@ -3971,7 +3944,7 @@ namespace
 			if (ok[k] < 0) {
 				ok[k] = tngFunc(k ? "GetFloatValue" : "GetActorSize", k == 0);
 				if (ok[k] >= 0)
-					logs::info("DeepFit: TNG's {} {}", k ? "GetFloatValue(Int)" : "GetActorSize(Actor)", ok[k] ? "found - sizes from TNG" : "not found (TNG not installed, or another version) - not asked");
+					SPDLOG_INFO("DeepFit: TNG's {} {}", k ? "GetFloatValue(Int)" : "GetActorSize(Actor)", ok[k] ? "found - sizes from TNG" : "not found (TNG not installed, or another version) - not asked");
 			}
 		return ok[0] == 1;
 	}
@@ -4070,14 +4043,14 @@ namespace
 				}
 				std::error_code ec;
 				const bool      seen = std::filesystem::exists(std::string("Data/meshes/") + name, ec);
-				logs::warn("DeepFit: the test schlong's mesh meshes\\{} did not load (errors {} / {}; 1 = the game cannot find the file - in MO2, refresh (F5) after files were added while it was open). The file is {}seen in Data\\meshes.", name, e1, e2, seen ? "" : "NOT ");
+				SPDLOG_WARN("DeepFit: the test schlong's mesh meshes\\{} did not load (errors {} / {}; 1 = the game cannot find the file - in MO2, refresh (F5) after files were added while it was open). The file is {}seen in Data\\meshes.", name, e1, e2, seen ? "" : "NOT ");
 				return false;
 			};
 			NiPointer<NiNode> a, b;
 			if (load("DeepFit\\TestShaft.nif", a) && load("DeepFit\\TestShaftTip.nif", b)) {
 				g_testSeg = a;
 				g_testTip = b;
-				logs::info("DeepFit: the test schlong's meshes loaded");
+				SPDLOG_INFO("DeepFit: the test schlong's meshes loaded");
 			}
 		}
 		if (!g_testSeg || !g_testTip)
@@ -4537,7 +4510,7 @@ namespace
 		}
 		hb.weighted = weighted;
 		if (Config::get().debugLog)
-			logs::info("DeepFit: beards - {:08X}'s face {} ({} vertices): {} DeepFit morphs found in its .tri files ({}), {} vertices on DeepFit's bones",
+			SPDLOG_DEBUG("DeepFit: beards - {:08X}'s face {} ({} vertices): {} DeepFit morphs found in its .tri files ({}), {} vertices on DeepFit's bones",
 				act->GetFormID(), g->name.c_str() ? g->name.c_str() : "?", hb.rest.size(),
 				std::count_if(std::begin(hb.morph), std::end(hb.morph), [](auto& v) { return !v.empty(); }), hb.tri, weighted);
 		return true;
@@ -4641,7 +4614,7 @@ namespace
 		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([h, what](const BSScript::Variable& v) {
 			const bool ok = v.IsBool() && v.GetBool();
 			if (Config::get().debugLog)
-				logs::info("DeepFit: beards - {} handed to MFEE now: {}", what, ok ? "taken" : "not taken (it follows from the next game start)");
+				SPDLOG_DEBUG("DeepFit: beards - {} handed to MFEE now: {}", what, ok ? "taken" : "not taken (it follows from the next game start)");
 			auto* vm2 = BSScript::Internal::VirtualMachine::GetSingleton();
 			auto  a = h.get();
 			if (!vm2 || !a)
@@ -5222,7 +5195,7 @@ namespace
 		if (!listed && !key.empty()) {
 			std::ofstream f(kSolidList, std::ios::app);
 			f << key << "=" << ours << "|" << orig << "\n";
-			logs::info("DeepFit: beards - {} is solid: its talking shapes made solid too (from the next game start)", hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?");
+			SPDLOG_INFO("DeepFit: beards - {} is solid: its talking shapes made solid too (from the next game start)", hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?");
 		}
 	}
 	// a static mesh's vertices (from its skin's vertex buffer, in its own mesh space) and triangles
@@ -5393,7 +5366,7 @@ namespace
 			std::filesystem::create_directories(std::filesystem::path(kStaticList).parent_path(), ec);
 			std::ofstream f(kStaticList, std::ios::app);
 			f << key << "=" << rel << "\n";
-			logs::info("DeepFit: beards - {} is static: its own expression file made ({} vertices, {} expressions) - it moves from the next game start", b.name, nv, nm);
+			SPDLOG_INFO("DeepFit: beards - {} is static: its own expression file made ({} vertices, {} expressions) - it moves from the next game start", b.name, nv, nm);
 		}
 		b.state = "static - made to move: it follows from the next game start";
 	}
@@ -5563,7 +5536,7 @@ namespace
 		}
 		if (Config::get().debugLog)
 			for (auto& b : r.beards)
-				logs::info("DeepFit: beards - {:08X}'s {} ({} vertices): {}", act->GetFormID(), b.name, b.n, b.state);
+				SPDLOG_DEBUG("DeepFit: beards - {:08X}'s {} ({} vertices): {}", act->GetFormID(), b.name, b.n, b.state);
 		if (act->IsPlayerRef())
 			g_beardForce = false;   // 0.6.4: the button's hand-over done
 	}
@@ -5665,7 +5638,7 @@ namespace
 			REL::Relocation<std::uintptr_t> vc{ Character::VTABLE[0] };
 			g_playerAnim = vp.write_vfunc(0x7D, Player);
 			g_charAnim = vc.write_vfunc(0x7D, Char);
-			logs::info("DeepFit: hooked the player's animation update (the test page's head tilt)");
+			SPDLOG_INFO("DeepFit: hooked the player's animation update (the test page's head tilt)");
 		}
 	};
 
@@ -5681,7 +5654,7 @@ namespace
 		auto why = [&](const char* r, float a, float b) {
 			if (cfg.debugLog && g_clock - toldAt > 1.0) {
 				toldAt = g_clock;
-				logs::info("DeepFit: not aimed at his lips - {} ({:.1f} / {:.1f})", r, a, b);
+				SPDLOG_DEBUG("DeepFit: not aimed at his lips - {} ({:.1f} / {:.1f})", r, a, b);
 			}
 		};
 		const NiPoint3 B = wP(p, p.chain.front().get()).translate, T = wP(p, p.chain.back().get()).translate;
@@ -5789,7 +5762,7 @@ namespace
 						if (arma && !g_schlongByArma.contains(arma))
 							g_schlongByArma[arma] = armo;
 				}
-			logs::info("DeepFit: {} schlong armatures indexed (his shape)", g_schlongByArma.size());
+			SPDLOG_INFO("DeepFit: {} schlong armatures indexed (his shape)", g_schlongByArma.size());
 		}
 		auto byArmour = [&](TESObjectARMO* armo) -> int {
 			if (!armo)
@@ -5906,7 +5879,7 @@ namespace
 							cfg.megaKey = code;
 							cfg.megaKeyMods = g_mods;
 							cfg.save();
-							logs::info("DeepFit: Mega mouth key set to {}", DeepFit::KeyText(code, g_mods));
+							SPDLOG_INFO("DeepFit: Mega mouth key set to {}", DeepFit::KeyText(code, g_mods));
 						}
 						continue;
 					}
@@ -5918,11 +5891,8 @@ namespace
 						continue;
 					const bool on = !DeepFit::MegaMouthNow();
 					DeepFit::SetMegaOverride(on ? 1 : 0);
-					if (auto* vmn = BSScript::Internal::VirtualMachine::GetSingleton()) {   // 1.2.1: Debug.Notification (the newer CommonLib has no RE::DebugNotification)
-						BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
-						vmn->DispatchStaticCall("Debug", "Notification", MakeFunctionArguments(BSFixedString(on ? "DeepFit: mega mouth on" : "DeepFit: mega mouth off")), none);
-					}
-					logs::info("DeepFit: mega mouth {} (key)", on ? "on" : "off");
+					RE::SendHUDMessage::ShowHUDMessage(on ? "DeepFit: mega mouth on" : "DeepFit: mega mouth off");
+					SPDLOG_INFO("DeepFit: mega mouth {} (key)", on ? "on" : "off");
 				}
 			}
 			if (_queued.exchange(true))
@@ -5970,7 +5940,7 @@ void DeepFit::Install()
 	{   // 0.4.4: is Anatomica installed? (then it tells DeepFit the schlong's shape, and DeepFit's own detection stays off)
 		std::error_code ec;
 		g_anatomica = std::filesystem::exists("Data/SKSE/Plugins/AnatomicaMenu.dll", ec);
-		logs::info("DeepFit: Anatomica {}", g_anatomica ? "found - it tells DeepFit the schlong's shape" : "not found - DeepFit finds the schlong's shape itself");
+		SPDLOG_INFO("DeepFit: Anatomica {}", g_anatomica ? "found - it tells DeepFit the schlong's shape" : "not found - DeepFit finds the schlong's shape itself");
 	}
 	static bool events = false;
 	if (!events) {
@@ -5990,7 +5960,7 @@ void DeepFit::Install()
 	if (auto* input = BSInputDeviceManager::GetSingleton()) {
 		input->AddEventSink(FrameDriver::Get());
 		done = true;
-		logs::info("DeepFit: frame driver registered (runs during OStim scenes too)");
+		SPDLOG_INFO("DeepFit: frame driver registered (runs during OStim scenes too)");
 	}
 }
 
@@ -6128,7 +6098,7 @@ namespace
 	{
 		std::lock_guard lk(g_mawLock);
 		if (t != g_mawText && Config::get().debugLog)
-			logs::info("DeepFit: maw - {}", t);
+			SPDLOG_DEBUG("DeepFit: maw - {}", t);
 		g_mawText = std::move(t);
 	}
 	// 0.6.8b: the game leaves a head part off a face unless its list of races has the face's race (DeepFit.esp's DF_MawRaces -
@@ -6147,7 +6117,7 @@ namespace
 			if (f == race)
 				return;
 		g_mawRaces->forms.push_back(race);
-		logs::info("DeepFit: maw - race {} ({:08X}) added to DeepFit's maw races", race->GetFormEditorID() ? race->GetFormEditorID() : "?", race->GetFormID());
+		SPDLOG_INFO("DeepFit: maw - race {} ({:08X}) added to DeepFit's maw races", race->GetFormEditorID() ? race->GetFormEditorID() : "?", race->GetFormID());
 	}
 	bool mawFound(int kind)   // 0 Argonian, 1 human man, 2 human woman, 3 Khajiit man (0.6.8)
 	{
@@ -6246,7 +6216,7 @@ namespace
 			if (e == BSResource::ErrorCode::kNone && out)
 				g_mawPreload.emplace(path, out);
 			else if (Config::get().debugLog) {
-				logs::info("DeepFit: maw - {} did not load (error {})", path, static_cast<int>(e));
+				SPDLOG_DEBUG("DeepFit: maw - {} did not load (error {})", path, static_cast<int>(e));
 				// 0.6.9g: what the game's Data folder (as MO2 shows it to the game) holds there
 				static std::unordered_set<std::string> told;
 				if (told.insert(path).second) {
@@ -6254,24 +6224,24 @@ namespace
 					const std::filesystem::path full = std::filesystem::path("Data") / path;
 					const bool seen = std::filesystem::exists(full, ec);
 					const std::uintmax_t size = seen ? std::filesystem::file_size(full, ec) : 0;
-					std::string nearList;
+					std::string nearby;
 					int n = 0;
 					std::error_code ec2;
 					for (std::filesystem::directory_iterator it(full.parent_path(), ec2), end; !ec2 && it != end; it.increment(ec2)) {
 						const auto nm = it->path().filename().string();
 						if (nm.find("teeth") != std::string::npos && nm.ends_with(".nif") && n++ < 40)
-							nearList += nm + " ";
+							nearby += nm + " ";
 					}
-					logs::info("DeepFit: maw -   the file is {}seen in Data ({} bytes){}; teeth meshes the game sees there: {}", seen ? "" : "NOT ", size,
-						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), nearList.empty() ? "none" : nearList);
+					SPDLOG_DEBUG("DeepFit: maw -   the file is {}seen in Data ({} bytes){}; teeth meshes the game sees there: {}", seen ? "" : "NOT ", size,
+						ec2 ? std::string(" - folder error: ") + ec2.message() : std::string(), nearby.empty() ? "none" : nearby);
 					{   // the game's own file reader (loose or packed), as the mesh loader uses it
 						const auto bytes = readGameFile(hp->GetModel());
-						logs::info("DeepFit: maw -   the game's file reader gives {} bytes{}", bytes.size(), bytes.size() >= 20 ? std::string(" - starts \"") + std::string(bytes.data(), 20) + "\"" : std::string());
+						SPDLOG_DEBUG("DeepFit: maw -   the game's file reader gives {} bytes{}", bytes.size(), bytes.size() >= 20 ? std::string(" - starts \"") + std::string(bytes.data(), 20) + "\"" : std::string());
 					}
 					for (const char* other : { "meshes\\actors\\character\\character assets\\DeepFit\\humanmawtongueserpenttip.nif", "meshes\\actors\\character\\character assets\\DeepFit\\khajiitmawtonguebroadtip.nif", "meshes\\DeepFit\\TestShaft.nif" }) {   // meshes no face has used yet: can the loader load anything new now?
 						NiPointer<NiNode> o3;
 						const auto e3 = BSModelDB::Demand(other, o3, args);
-						logs::info("DeepFit: maw -   another mesh, {}: error {}{}", other, static_cast<int>(e3), o3 ? " (loaded)" : "");
+						SPDLOG_DEBUG("DeepFit: maw -   another mesh, {}: error {}{}", other, static_cast<int>(e3), o3 ? " (loaded)" : "");
 					}
 					// the same mesh asked for as the head part names it (no "meshes\\" in front), and in lower case
 					std::string low = path;
@@ -6279,7 +6249,7 @@ namespace
 					for (const std::string& alt : { std::string(hp->GetModel()), low }) {
 						NiPointer<NiNode> o2;
 						const auto e2 = BSModelDB::Demand(alt.c_str(), o2, args);
-						logs::info("DeepFit: maw -   asked for as {}: error {}{}", alt, static_cast<int>(e2), o2 ? " (loaded)" : "");
+						SPDLOG_DEBUG("DeepFit: maw -   asked for as {}: error {}{}", alt, static_cast<int>(e2), o2 ? " (loaded)" : "");
 					}
 				}
 			}
@@ -6419,7 +6389,7 @@ namespace
 		}
 		if (next == cur) {
 			if (texChanged)
-				logs::info("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 7)]);
+				SPDLOG_INFO("DeepFit: maw texture \"{}\" - his face is built again", kStyleNames[std::clamp(cfg.mawStyle, 0, 7)]);
 			return texChanged;
 		}
 		preloadParts(next);   // 0.6.9f
@@ -6430,7 +6400,7 @@ namespace
 		base->numHeadParts = static_cast<std::int8_t>(next.size());
 		if (old)
 			RE::free(old);
-		logs::info("DeepFit: maw {} on the player ({} head parts) - his face is built again", want ? "put" : "taken off", next.size());
+		SPDLOG_INFO("DeepFit: maw {} on the player ({} head parts) - his face is built again", want ? "put" : "taken off", next.size());
 		return true;
 	}
 	// hue turned round the colour wheel by deg, given at least some colour, at this brightness
@@ -6521,7 +6491,7 @@ namespace
 				}
 			if (!mine)
 				return;
-			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(effectProperty(g));
+			auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().shaderProperty.get());
 			if (!lsp || !lsp->material)
 				return;
 			if (BSTextureSet* want = gum ? nullptr : teeth ? teethTs : (tongue || tip) ? tongueTs : mawTs;
@@ -7222,7 +7192,7 @@ namespace
 				g_npcBuilt[actor->GetFormID()] = nullptr;
 				actor->DoReset3D(false);
 				if (cfg.debugLog)
-					logs::info("DeepFit: maw {} NPC {:08X} ({} {} tongue{}{}, {} mouth)", on ? "on" : "off", actor->GetFormID(), kMawNames[kind], kTongueNames[m.tongue], kTeethNames[m.teeth], m.tip ? ", coloured tip" : "", kStyleNames[m.mawTex]);
+					SPDLOG_DEBUG("DeepFit: maw {} NPC {:08X} ({} {} tongue{}{}, {} mouth)", on ? "on" : "off", actor->GetFormID(), kMawNames[kind], kTongueNames[m.tongue], kTeethNames[m.teeth], m.tip ? ", coloured tip" : "", kStyleNames[m.mawTex]);
 				continue;
 			}
 			if (on && cfg.mawSceneOnly) {   // 0.6.9j: his maw only in a scene
@@ -7432,7 +7402,7 @@ namespace
 		NiPoint3 head;
 		if (auto* h = root->GetObjectByName("NPC Head [Head]"))
 			head = h->world.translate;
-		logs::info("DeepFit: maw check - his face node \"{}\", head bone at {:.1f} {:.1f} {:.1f}", face->name.c_str() ? face->name.c_str() : "?", head.x, head.y, head.z);
+		SPDLOG_INFO("DeepFit: maw check - his face node \"{}\", head bone at {:.1f} {:.1f} {:.1f}", face->name.c_str() ? face->name.c_str() : "?", head.x, head.y, head.z);
 		int n = 0;
 		traverse(face, [&](NiAVObject* o) {
 			auto* g = o ? o->AsGeometry() : nullptr;
@@ -7448,11 +7418,11 @@ namespace
 					bones += std::format("{}{} ({:.1f} {:.1f} {:.1f})", i ? ", " : "", bn && bn->name.c_str() ? bn->name.c_str() : "(none)", bn ? bn->world.translate.x : 0.f, bn ? bn->world.translate.y : 0.f, bn ? bn->world.translate.z : 0.f);
 				}
 			std::string tex = "?";
-			if (auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(effectProperty(g)); lsp && lsp->material)
+			if (auto* lsp = netimmerse_cast<BSLightingShaderProperty*>(g->GetGeometryRuntimeData().shaderProperty.get()); lsp && lsp->material)
 				if (auto* ts = static_cast<BSLightingShaderMaterialBase*>(lsp->material)->textureSet.get())
 					if (const char* d = ts->GetTexturePath(BSTextureSet::Texture::kDiffuse))
 						tex = d;
-			logs::info("DeepFit: maw check -   \"{}\" parent \"{}\"{} - bound {:.1f} {:.1f} {:.1f} r {:.1f} - bones {} - {}", g->name.c_str() ? g->name.c_str() : "?",
+			SPDLOG_INFO("DeepFit: maw check -   \"{}\" parent \"{}\"{} - bound {:.1f} {:.1f} {:.1f} r {:.1f} - bones {} - {}", g->name.c_str() ? g->name.c_str() : "?",
 				g->parent && g->parent->name.c_str() ? g->parent->name.c_str() : "?", g->GetFlags().any(NiAVObject::Flag::kHidden) ? " HIDDEN" : "",
 				b.center.x, b.center.y, b.center.z, b.radius, bones, tex);
 		});
@@ -7503,7 +7473,7 @@ namespace
 				preloadParts(std::vector<BGSHeadPart*>(pc->GetActorBase()->headParts, pc->GetActorBase()->headParts + pc->GetActorBase()->numHeadParts));
 				pc->DoReset3D(false);
 				g_mawRoot = pc->Get3D(false);
-				logs::info("DeepFit: maw - its parts were left off his face; his face is built again (try {})", g_mawRegenTries);
+				SPDLOG_INFO("DeepFit: maw - its parts were left off his face; his face is built again (try {})", g_mawRegenTries);
 				g_mawRegenAt = g_clock + 1.0;   // looked at again
 				g_mawTintAt = -1e9;
 				g_mawLogAt = g_clock + 2.0;
@@ -7692,7 +7662,7 @@ void DeepFit::LinkStaticBeards()
 		++n;
 	}
 	if (n)
-		logs::info("DeepFit: beards - {} static beard part(s) given their expression files", n);
+		SPDLOG_INFO("DeepFit: beards - {} static beard part(s) given their expression files", n);
 	// 0.6.9l: solid parts with their own expression file: given DeepFit's solid one
 	std::ifstream sin(kSolidList);
 	int           ns = 0;
@@ -7715,7 +7685,7 @@ void DeepFit::LinkStaticBeards()
 		++ns;
 	}
 	if (ns)
-		logs::info("DeepFit: beards - {} solid beard part(s) given their solid expression files", ns);
+		SPDLOG_INFO("DeepFit: beards - {} solid beard part(s) given their solid expression files", ns);
 }
 
 std::string DeepFit::MawText()
@@ -7832,7 +7802,7 @@ void DeepFit::ToggleBeardHidden(const std::string& a_faceKey, const std::string&
 		g_beardHide.insert(k);
 	beardHideSave();
 	g_beardPassAt = -1e9;
-	logs::info("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character in scenes" : "shown again");
+	SPDLOG_INFO("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character in scenes" : "shown again");
 	{
 		std::lock_guard lk2(g_selLock);
 		g_selAt = -1e9;
@@ -7850,9 +7820,9 @@ void DeepFit::OnFrame(float delta)
 				g_beardForce = true;
 				it->second.beardHead.geo.reset();   // his face read again and his beards found again (this frame or the next)
 				it->second.beardScan = 0.0f;
-				logs::info("DeepFit: beards - handing your beards to MFEE again (the Beards page)");
+				SPDLOG_INFO("DeepFit: beards - handing your beards to MFEE again (the Beards page)");
 			} else
-				logs::info("DeepFit: beards - no mouth DeepFit fits on you yet, nothing to hand to MFEE");
+				SPDLOG_INFO("DeepFit: beards - no mouth DeepFit fits on you yet, nothing to hand to MFEE");
 		}
 	}
 	if (g_refreshPlayer.exchange(false)) {   // 0.4.7: the menu's "Refresh my head" - everything DeepFit did to his old head given
@@ -7901,12 +7871,12 @@ void DeepFit::OnFrame(float delta)
 				g_face.erase(pc->GetFormID());
 				g_faceN = static_cast<int>(g_face.size());
 			}
-			logs::info("DeepFit: your head will be looked at again (menu)");
+			SPDLOG_INFO("DeepFit: your head will be looked at again (menu)");
 		}
 	}
 	if (g_reloadHeads.exchange(false)) {   // 0.4.6: the menu's "Reload head files" (here, so no head is mid-fit)
 		Heads::Load();
-		logs::info("DeepFit: head profiles reloaded ({})", Heads::All().size());
+		SPDLOG_INFO("DeepFit: head profiles reloaded ({})", Heads::All().size());
 	}
 	{   // 0.4.5: how far PPA moved each partner's schlong tip from the animation's pose (debug log, every 2 s)
 		static double toldPpa = -1e9;
@@ -7920,7 +7890,7 @@ void DeepFit::OnFrame(float delta)
 				const float moved = len(it->second.translate - p.chain.back()->world.translate);
 				if (moved > 0.5f) {
 					toldPpa = g_clock;
-					logs::info("DeepFit: {:08X}'s schlong tip is {:.1f} units from where the animation has it (PPA's aim) - read where PPA put it", id, moved);
+					SPDLOG_DEBUG("DeepFit: {:08X}'s schlong tip is {:.1f} units from where the animation has it (PPA's aim) - read where PPA put it", id, moved);
 				}
 			}
 		}
@@ -7975,7 +7945,7 @@ void DeepFit::OnFrame(float delta)
 		auto&      t = g_sceneSeen[a->GetFormID()];
 		if (now) {
 			if (cfg.sceneOnly && cfg.debugLog && g_clock - t > 6.0)
-				logs::info("DeepFit: {:08X} ({}) is in a scene - fitted", a->GetFormID(), a->GetDisplayFullName());
+				SPDLOG_DEBUG("DeepFit: {:08X} ({}) is in a scene - fitted", a->GetFormID(), a->GetDisplayFullName());
 			t = g_clock;
 			live.insert(a);
 		}
@@ -7990,7 +7960,7 @@ void DeepFit::OnFrame(float delta)
 			if (!base || base->GetSex() != SEX::kMale) {
 				static std::unordered_set<FormID> toldSkip;   // 0.5.5: say so once (a woman's mouth never opening looked like a bug)
 				if (cfg.debugLog && toldSkip.insert(recv->GetFormID()).second)
-					logs::info("DeepFit: {:08X} ({}) is a woman - not fitted while \"Women's heads too\" is off", recv->GetFormID(), recv->GetDisplayFullName());
+					SPDLOG_DEBUG("DeepFit: {:08X} ({}) is a woman - not fitted while \"Women's heads too\" is off", recv->GetFormID(), recv->GetDisplayFullName());
 				continue;
 			}
 		}
@@ -8015,7 +7985,7 @@ void DeepFit::OnFrame(float delta)
 				if (auto* base = recv->GetActorBase())
 					if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel())
 						mesh = hp->GetModel();
-				logs::info("DeepFit: {:08X} ({}) race {} head {} - no mouth bones DeepFit can fit", recv->GetFormID(), recv->GetDisplayFullName(), race, mesh);
+				SPDLOG_DEBUG("DeepFit: {:08X} ({}) race {} head {} - no mouth bones DeepFit can fit", recv->GetFormID(), recv->GetDisplayFullName(), race, mesh);
 			}
 			continue;
 		}
@@ -8165,14 +8135,14 @@ void DeepFit::OnFrame(float delta)
 	heartbeat += delta;
 	if (cfg.debugLog && heartbeat > 5.0f) {
 		heartbeat = 0.0f;
-		logs::info("DeepFit: alive - {} actors, {} with mouth bones, {} shaft verts in range", actors.size(), nRecv, nShaft);
+		SPDLOG_DEBUG("DeepFit: alive - {} actors, {} with mouth bones, {} shaft verts in range", actors.size(), nRecv, nShaft);
 		static double namesAt = -1e9;   // 0.5.5: and who they are, once a minute
 		if (g_clock - namesAt > 60.0) {
 			namesAt = g_clock;
 			std::string who;
 			for (auto* a : actors)
 				who += std::format("{}{:08X} {}", who.empty() ? "" : ", ", a->GetFormID(), a->GetDisplayFullName() ? a->GetDisplayFullName() : "?");
-			logs::info("DeepFit: actors looked at: {}", who);
+			SPDLOG_DEBUG("DeepFit: actors looked at: {}", who);
 		}
 	}
 	if (g_logTimer > 1.0f)
@@ -8263,16 +8233,16 @@ void DeepFit::AddHumanMouth()
 	if (!mouth)
 		mouth = RE::TESForm::LookupByID<RE::BGSHeadPart>(0x00051631);
 	if (!mouth) {
-		logs::warn("DeepFit: the human mouth (MaleMouthHumanoidDefault) was not found - DeepFit's human mouth not added");
+		SPDLOG_WARN("DeepFit: the human mouth (MaleMouthHumanoidDefault) was not found - DeepFit's human mouth not added");
 		return;
 	}
 	std::error_code ec;
 	if (!std::filesystem::exists("Data\\meshes\\Actors\\Character\\Character Assets\\Mouth\\DeepFitMouthHuman.nif", ec))
-		logs::info("DeepFit: DeepFitMouthHuman.nif is not a loose file (fine if it is packed in a BSA)");
+		SPDLOG_INFO("DeepFit: DeepFitMouthHuman.nif is not a loose file (fine if it is packed in a BSA)");
 	auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::BGSHeadPart>();
 	auto* hp = factory ? static_cast<RE::BGSHeadPart*>(factory->Create()) : nullptr;
 	if (!hp) {
-		logs::warn("DeepFit: could not make a head part - DeepFit's human mouth not added");
+		SPDLOG_WARN("DeepFit: could not make a head part - DeepFit's human mouth not added");
 		return;
 	}
 	hp->SetFormEditorID(kHumanMouthName);
@@ -8287,7 +8257,7 @@ void DeepFit::AddHumanMouth()
 		if (x == hp)
 			return;
 	mouth->extraParts.push_back(hp);
-	logs::info("DeepFit: DeepFit's human mouth added to {} as an extra part (form {:08X})", mouth->GetFormEditorID() ? mouth->GetFormEditorID() : "the human mouth", hp->GetFormID());
+	SPDLOG_INFO("DeepFit: DeepFit's human mouth added to {} as an extra part (form {:08X})", mouth->GetFormEditorID() ? mouth->GetFormEditorID() : "the human mouth", hp->GetFormID());
 }
 
 // 0.6.9c: a save starts / finishes loading (main.cpp's SKSE messages)
@@ -8304,7 +8274,7 @@ namespace
 	std::atomic<int> g_snState{ 0 };   // 0 not tried, 1 asked, 2 no SkyrimNet
 	void registerSkyrimNet()
 	{
-		if (!dfwin::Module(L"SkyrimNet.dll")) {
+		if (!REX::W32::GetModuleHandleW(L"SkyrimNet.dll")) {
 			g_snState = 2;
 			return;
 		}
@@ -8319,7 +8289,7 @@ namespace
 				vm->DispatchStaticCall("SkyrimNetApi", "RegisterDecorator",
 					RE::MakeFunctionArguments(RE::BSFixedString("deepfit_maw"), RE::BSFixedString("DeepFitNative"), RE::BSFixedString("MawText")), cb);
 				g_snState = 1;
-				logs::info("DeepFit: SkyrimNet - decorator deepfit_maw asked for (DeepFitNative.MawText)");
+				SPDLOG_INFO("DeepFit: SkyrimNet - decorator deepfit_maw asked for (DeepFitNative.MawText)");
 			});
 	}
 }

@@ -63,13 +63,10 @@ Requirements:
 - Windows with Visual Studio 2022 (MSVC, C++23)
 - [xmake](https://xmake.io) 3.0 or newer
 
-DeepFit is built on [alandtse's CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG), which is cloned into `extern/commonlibsse-ng` (the GitHub workflow does this for you). SKSE Menu Framework's header is in `extern/SKSEMenuFramework`.
+Windows with Visual Studio 2022 (MSVC, C++23)
+xmake 3.0.0 or newer
 
-```
-git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
-xmake f -y -m releasedbg --skyrim_vr=n
-xmake build -y DeepFit
-```
+CommonLibSSE-NG (v17.0.0) is a git submodule in extern/CommonLibSSE-NG (clone with --recurse-submodules, or run git submodule update --init); xmake fetches its other dependencies (commonlib-shared, spdlog, DirectXMath) itself. SKSE Menu Framework's header is in extern/SKSEMenuFramework.
 
 One DLL covers Skyrim SE 1.5.97, AE 1.6.x and 1.7.x (1.7.99+ uses the new Address Library format). VR is not built. Output: `DeepFit.dll` and `DeepFit.pdb` under `build/`.
 
