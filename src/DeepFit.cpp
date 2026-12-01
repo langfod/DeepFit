@@ -333,6 +333,7 @@ namespace
 			std::vector<NiPoint3>  base;                // 0.6.0: its .tri's own vertices (no expression on them) - what beards are matched to
 			std::string            tri;
 			std::vector<NiPoint3>  morph[kMorphs];      // DeepFit's morphs on it (at 100), where its .tri files have them
+			std::vector<std::pair<std::string, std::vector<NiPoint3>>> rigMorph;   // 1.1: a rigged head's rig morphs (DFRig..), for its beards
 			struct BW { std::int8_t spec[4]{}; float w[4]{}; int n = 0; };
 			std::vector<BW>        bw;                  // DeepFit's bones on each of its vertices
 			int                    weighted = 0;
@@ -530,6 +531,9 @@ namespace
 	std::mutex                           g_mouthFrameLock;
 	std::unordered_map<FormID, MouthFrame> g_mouthFrames;
 	std::mt19937                         g_rng{ std::random_device{}() };   // 0.4.4 (extra push, sounds)
+	std::atomic<bool>                    g_gameLoading{ false };   // 0.6.9c: a save loading (see gameSettled; 1.1.1: declared here, TNG's asks use it)
+	double                               g_loadedAt = -1e9;        // when the last save / new game finished loading (1.1.1: declared here)
+	double                               g_loadScreenAt = -1e9;    // 1.1.1: the last frame a loading screen was up (doors, fast travel, saves)
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
 	std::unordered_map<FormID, Partner>  g_partners;
@@ -3858,6 +3862,54 @@ namespace
 	};
 
 	// 0.6.9k: TNG's size category for one partner (once each; -1 if TNG has none for him)
+	// 1.1.1: TNG's Papyrus functions only when they are really there, with the arguments DeepFit sends: a save loading,
+	// or a TNG whose TNG_PapyrusUtil has no such function (or other arguments), crashed the game inside the VM
+	// ("askTng" in a crash log on loading a save)
+	int tngFunc(const char* name, bool actorArg)   // 1 there, 0 not, -1 not known yet
+	{
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm)
+			return -1;
+		BSTSmartPointer<BSScript::ObjectTypeInfo> info;
+		if (!vm->GetScriptObjectTypeNoLoad1(BSFixedString("TNG_PapyrusUtil"), info) || !info)
+			return 0;
+		auto* f = info->GetGlobalFuncIter();
+		for (std::uint32_t i = 0; f && i < info->GetNumGlobalFuncs(); ++i) {
+			auto* fn = f[i].func.get();
+			if (!fn || !fn->GetName().c_str() || _stricmp(fn->GetName().c_str(), name) != 0)
+				continue;
+			if (fn->GetParamCount() != 1)
+				return 0;
+			BSFixedString pn;
+			BSScript::TypeInfo pt;
+			fn->GetParam(0, pn, pt);
+			return (actorArg ? pt.IsObject() : pt.IsInt()) ? 1 : 0;
+		}
+		return 0;
+	}
+	bool gameSettled();
+	bool tngReady()
+	{
+		static int ok[2] = { -1, -1 };   // GetActorSize(Actor), GetFloatValue(int)
+		// (1.1.1: and only well after a save or new game has finished loading - the scripts' own start-up done - not at
+		// the main menu, and not before any game is loaded at all)
+		if (g_gameLoading.load() || g_loadedAt < -1e8 || !gameSettled() || g_clock - g_loadedAt < 15.0 || g_clock - g_loadScreenAt < 5.0)
+			return false;   // (1.1.1: and 5 s after any loading screen - a door, fast travel)
+		auto* pc = PlayerCharacter::GetSingleton();
+		if (!pc || !pc->Get3D(false))
+			return false;
+		for (int k = 0; k < 2; ++k)
+			if (ok[k] < 0) {
+				ok[k] = tngFunc(k ? "GetFloatValue" : "GetActorSize", k == 0);
+				if (ok[k] >= 0)
+					logs::info("DeepFit: TNG's {} {}", k ? "GetFloatValue(Int)" : "GetActorSize(Actor)", ok[k] ? "found - sizes from TNG" : "not found (TNG not installed, or another version) - not asked");
+			}
+		return ok[0] == 1;
+	}
+	bool tngFloatsOk()
+	{
+		return tngReady() && tngFunc("GetFloatValue", false) == 1;
+	}
 	void askGiverSize(FormID giver)
 	{
 		{
@@ -3868,7 +3920,7 @@ namespace
 		}
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		auto* a = TESForm::LookupByID<Actor>(giver);
-		if (!vm || !a) {
+		if (!vm || !a || !tngReady()) {   // (1.1.1)
 			std::lock_guard lk(g_sizeLock);
 			g_giverSize[giver] = -1;
 			return;
@@ -3884,7 +3936,7 @@ namespace
 	{
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		auto* pc = PlayerCharacter::GetSingleton();
-		if (!vm || !pc)
+		if (!vm || !pc || !tngReady())
 			return;
 		{
 			BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([](const BSScript::Variable& v) {
@@ -3898,7 +3950,7 @@ namespace
 			auto* args = MakeFunctionArguments(static_cast<Actor*>(pc));
 			vm->DispatchStaticCall("TNG_PapyrusUtil", "GetActorSize", args, cb);
 		}
-		for (int i = 0; i < 5; ++i) {
+		for (int i = 0; tngFloatsOk() && i < 5; ++i) {
 			BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([i](const BSScript::Variable& v) {
 				if (!v.IsFloat())
 					return;
@@ -4202,7 +4254,7 @@ namespace
 			float k = 0.0f;
 			std::memcpy(&k, b.data() + o, 4);
 			o += 4;
-			if (ours.contains(name)) {
+			if (ours.contains(name) || name.rfind("DFRig", 0) == 0) {   // (1.1: and a rigged head's rig morphs)
 				auto& v = t->d[name];
 				v.resize(nv);
 				for (std::int32_t j = 0; j < nv; ++j) {
@@ -4315,7 +4367,11 @@ namespace
 				for (int m = 0; m < kMorphs; ++m)
 					if (auto mi = t->d.find(kMorphNames[m]); mi != t->d.end() && hb.morph[m].empty())
 						hb.morph[m] = mi->second;
+				for (auto& [nm, dv] : t->d)   // 1.1
+					if (nm.rfind("DFRig", 0) == 0 && std::none_of(hb.rigMorph.begin(), hb.rigMorph.end(), [&](const auto& e) { return e.first == nm; }))
+						hb.rigMorph.emplace_back(nm, dv);
 			}
+			std::sort(hb.rigMorph.begin(), hb.rigMorph.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 		}
 		// 0.6.0: the face as made (its .tri's vertices), not as it is when looked at - the mesh's vertices carry whatever
 		// expression / open mouth he has at that moment (in a scene: his jaw open round the shaft), so the beard was matched
@@ -4773,9 +4829,14 @@ namespace
 				rw[i] = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f) * std::exp(-b.dist[i] / 0.4f);
 			rootWeights(rp, b.dist, rw);   // 0.6.9n
 		}
-		for (int m = 0; m < kMorphs; ++m) {
-			if (hb.morph[m].empty())
-				continue;
+		// (1.1: and a rigged head's rig morphs, so the beard follows DeepFit's own bones on a face without lip bones)
+		std::vector<std::pair<std::string, const std::vector<NiPoint3>*>> srcM;
+		for (int m = 0; m < kMorphs; ++m)
+			if (!hb.morph[m].empty())
+				srcM.emplace_back(kMorphNames[m], &hb.morph[m]);
+		for (auto& [rn, rv] : hb.rigMorph)
+			srcM.emplace_back(rn, &rv);
+		for (auto& [srcName, srcMorph] : srcM) {
 			float mx = 0.0f;
 			for (std::int32_t i = 0; i < nv; ++i) {
 				const float fade = std::clamp(2.0f - b.dist[i] / reach, 0.0f, 1.0f);
@@ -4783,8 +4844,8 @@ namespace
 				if (fade > 0.0f)
 					for (int k = 0; k < 3; ++k) {
 						const std::uint32_t j = b.hv[i * 3 + k];
-						if (j < hb.morph[m].size())
-							h += hb.morph[m][j] * b.hw[i * 3 + k];
+						if (j < srcMorph->size())
+							h += (*srcMorph)[j] * b.hw[i * 3 + k];
 					}
 				d[i] = (b.toBeard * h) * (b.toBeardK * cfg.beardStrength * fade);
 				mx = std::max({ mx, std::fabs(d[i].x), std::fabs(d[i].y), std::fabs(d[i].z) });
@@ -4798,7 +4859,7 @@ namespace
 			if (mx < 1e-4f)
 				continue;   // nothing of the beard is over this part of the face
 			const float          k = mx / 32767.0f;
-			const std::string    mn = kMorphNames[m];
+			const std::string    mn = srcName;
 			const std::int32_t   len = static_cast<std::int32_t>(mn.size() + 1);
 			auto put = [&](const void* p, std::size_t n) { out.insert(out.end(), static_cast<const char*>(p), static_cast<const char*>(p) + n); };
 			put(&len, 4);
@@ -6020,7 +6081,7 @@ namespace
 		std::string m = hp->GetModel();
 		for (auto& ch : m)
 			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-		if (m.find("high poly head") == std::string::npos)   // built round High Poly Head's mouths only
+		if (m.find("high poly head") == std::string::npos)   // built round High Poly Head's mouths only (the game's own heads: later)
 			return -1;
 		if (m.find("maleheadargonian") != std::string::npos && m.find("female") == std::string::npos)
 			return 0;
@@ -7251,8 +7312,6 @@ namespace
 	int    g_mawRegenTries = 0;
 	// 0.6.9c: a save loading - the game's script machine is being rebuilt, so DeepFit asks it for nothing (Game.RegenerateHead
 	// asked of it then crashed the game) until the game has been running a few seconds after the load
-	std::atomic<bool> g_gameLoading{ false };
-	double g_loadedAt = -1e9;
 	bool gameSettled()
 	{
 		if (g_gameLoading.load())
@@ -7786,8 +7845,12 @@ void DeepFit::OnFrame(float delta)
 	g_tiltDeg = g_preview.on ? std::clamp(g_preview.tilt, 0.0f, 60.0f) : 0.0f;   // 0.4.2: applied in the animation update
 	if (!g_preview.on)
 		hideTestShaft();
-	if (g_tngAsk.exchange(false))
-		askTng();   // 0.4.0: TNG's sizes (again when the test page asks)
+	if (auto* ui = UI::GetSingleton(); ui && ui->IsMenuOpen("Loading Menu"))   // 1.1.1
+		g_loadScreenAt = g_clock;
+	if (g_tngAsk.load() && tngReady()) {   // 1.1.1: once TNG's functions are known to be there (and no save is loading)
+		g_tngAsk = false;
+		askTng();
+	}   // 0.4.0: TNG's sizes (again when the test page asks)
 
 	if (!g_gameLoading.load()) {   // 0.6.9c: not while a save loads
 		updateMaw();   // 0.6.5
