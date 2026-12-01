@@ -288,6 +288,16 @@ namespace
 		std::vector<NiPoint3>  shaftWorld;
 		// 0.5.5: a head that opens with a skeleton jaw bone (no lip bones): DeepFit's own lip markers and that bone
 		NiPointer<NiNode>      virtLips[2];
+		// 1.1: a head without mouth bones whose profile has a [Rig]: DeepFit's own bone nodes on his head bone, and the face
+		// moved with them through its rig morphs (DFRig<nn><axis><P|N>) - each as sent
+		struct RigNode
+		{
+			NiPointer<NiNode> node;
+			NiPoint3          rest;
+			int               sent[6]{ -1, -1, -1, -1, -1, -1 };
+		};
+		std::vector<RigNode>   rig;
+		float                  rigUnits = 8.0f;
 		NiPointer<NiAVObject>  jawBone;
 		NiMatrix3              jawBase, jawSet;
 		bool                   jawSetValid = false;
@@ -977,6 +987,48 @@ namespace
 			b.cur = 0.0f;
 			b.valid = true;
 		});
+		// 1.1: no lip bones, but a head profile with a [Rig] (the game's own heads): DeepFit makes the bones itself on his head
+		// bone, where the matching High Poly Head has them, and the fitting moves them as it moves any lip bones. Nothing is
+		// skinned to them: the face follows them through the rig morphs in its DeepFit .tri (see sendMorphs)
+		r.rig.clear();
+		if (!r.bones[kUpperCenter].valid && r.profile >= 0 && !Heads::All()[r.profile].rig.empty()) {
+			const auto& hp = Heads::All()[r.profile];
+			if (auto* headNode = r.head->AsNode()) {
+				for (const auto& rb : hp.rig) {
+					NiPointer<NiNode> n;
+					for (auto& ch : headNode->GetChildren())   // (again after a rebuild: the one already there)
+						if (ch && ch->name.c_str() && rb.name == ch->name.c_str() && ch->AsNode())
+							n = NiPointer<NiNode>(ch->AsNode());
+					if (!n) {
+						n = NiPointer<NiNode>(NiNode::Create(0));
+						n->name = rb.name.c_str();
+						headNode->AttachChild(n.get(), true);
+					}
+					n->local = NiTransform();
+					n->local.translate = NiPoint3(rb.at[0], rb.at[1], rb.at[2]);
+					n->world = r.head->world * n->local;
+					Receiver::RigNode rn;
+					rn.node = n;
+					rn.rest = n->local.translate;
+					r.rig.push_back(rn);
+					const int i = matchSpec(rb.name.c_str(), r.specs);
+					if (i < 0)
+						continue;
+					auto& b = r.bones[i];
+					if (!b.valid)
+						++r.found;
+					b.node = NiPointer<NiAVObject>(n.get());
+					b.parent = NiPointer<NiNode>(headNode);
+					b.restLocal = n->local.translate;
+					b.cur = 0.0f;
+					b.valid = true;
+				}
+				r.rigUnits = hp.rigUnits;
+				if (r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid)
+					logs::info("DeepFit: receiver {:08X} - its head has no mouth bones: DeepFit's own {} ({}), moved through its rig morphs",
+						actor->GetFormID(), r.rig.size(), hp.name);
+			}
+		}
 		// 0.5.5: no lip bones, but a head profile that opens it with a skeleton jaw bone (a werewolf's): DeepFit's own two
 		// markers where its lips are, so the shaft is measured at its mouth, and the jaw bone turned open
 		if ((!r.bones[kUpperCenter].valid || !r.bones[kBottomCenter].valid) && r.profile >= 0) {
@@ -3107,6 +3159,34 @@ namespace
 					vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
 				}
 			}
+		// 1.1: a rigged head (no mouth bones of its own): each of DeepFit's bones' move off its rest place (head-bone space),
+		// as its six rig morphs - out and back along each axis, Units units at 100
+		for (std::size_t k = 0; k < r.rig.size(); ++k) {
+			auto& rn = r.rig[k];
+			if (!rn.node)
+				continue;
+			const NiPoint3 off = rn.node->local.translate - rn.rest;
+			const float    comp[3] = { off.x, off.y, off.z };
+			for (int a = 0; a < 3; ++a)
+				for (int in = 0; in < 2; ++in) {
+					const float raw = (in ? -comp[a] : comp[a]) / r.rigUnits * 100.0f;
+					const int   v = std::clamp(static_cast<int>(std::lround(raw)), 0, 100);
+					int&        last = rn.sent[a * 2 + in];
+					if (last >= 0 && std::abs(v - last) < 2 && !(v == 0 && last != 0))
+						continue;
+					if (last < 0 && v == 0) {   // (never sent and nothing to send: the face is as made)
+						last = 0;
+						continue;
+					}
+					last = v;
+					char name[16];
+					std::snprintf(name, sizeof(name), "DFRig%02d%c%c", static_cast<int>(k), "XYZ"[a], in ? 'N' : 'P');
+					BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
+					auto* args = MakeFunctionArguments(static_cast<Actor*>(act.get()), BSFixedString(name), static_cast<std::int32_t>(v),
+						static_cast<std::int32_t>(cfg.morphLerpMs));
+					vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
+				}
+		}
 	}
 
 	// 0.4.0: the teeth moved a little down / back. Their weights on his head bone are hung on a node of DeepFit's own under

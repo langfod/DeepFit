@@ -12,6 +12,15 @@ struct HeadBone
 	float       x = 0.0f, y = 0.0f, z = 0.0f;
 };
 
+// 1.1: a head without DeepFit's mouth bones (the game's own heads): DeepFit makes the bones itself, at these places
+// (head-bone space), and moves the face with them through morphs - one per bone and direction ("DFRig<nn><axis><P|N>",
+// the bone moved Units units that way at 100) in the head's DeepFit .tri
+struct RigBone
+{
+	std::string name;
+	float       at[3]{};
+};
+
 struct HeadProfile
 {
 	std::string              name;         // shown in the menu
@@ -28,6 +37,8 @@ struct HeadProfile
 	bool                     hasLips = false;
 	float                    upperLipAt[3]{}, lowerLipAt[3]{};
 	float                    jawBoneDeg = 30.0f;
+	std::vector<RigBone>     rig;              // 1.1: [Rig] - bones DeepFit makes on a head that has none
+	float                    rigUnits = 8.0f;
 	bool                     hidden = false;   // 0.5.7: "Hidden = 1" - still used, but not shown in the menu
 	Config                   cfg;          // its per-head settings (shared settings come from the main set)
 };

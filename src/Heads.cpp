@@ -101,6 +101,20 @@ namespace
 					const std::string s = lower(v);
 					h.sex = s == "female" ? 1 : (s == "any" || s == "both") ? -1 : 0;
 				}
+			} else if (section == "rig") {   // 1.1
+				if (lower(k) == "units") {
+					try { h.rigUnits = std::max(0.5f, std::stof(v)); } catch (...) {}
+					continue;
+				}
+				RigBone b;
+				b.name = k;
+				std::stringstream ss(v);
+				std::string       part;
+				int               n = 0;
+				while (n < 3 && std::getline(ss, part, ','))
+					try { b.at[n++] = std::stof(trim(part)); } catch (...) {}
+				if (n == 3)
+					h.rig.push_back(b);
 			} else if (section == "bones") {
 				HeadBone b;
 				b.name = k;
@@ -164,6 +178,28 @@ namespace Heads
 	int Find(const std::string& raceEditorID, const std::string& headMesh, bool female)
 	{
 		const std::string race = lower(raceEditorID), mesh = fileName(headMesh);
+		// 1.1: a HeadMeshes entry with a folder in it ("character assets\malehead.nif") matches the end of the mesh's path -
+		// and wins over a bare file name, so the game's own malehead.nif and High Poly Head's are told apart
+		{
+			std::string path = lower(headMesh);
+			for (auto& c : path)
+				if (c == '/')
+					c = '\\';
+			for (int i = 0; i < static_cast<int>(g_heads.size()); ++i) {
+				const auto& h = g_heads[i];
+				if (h.sex != -1 && h.sex != (female ? 1 : 0))
+					continue;
+				for (auto m : h.meshes) {
+					for (auto& c : m)
+						if (c == '/')
+							c = '\\';
+					if (m.find('\\') == std::string::npos || m.size() > path.size())
+						continue;
+					if (path.compare(path.size() - m.size(), m.size(), m) == 0 && (path.size() == m.size() || path[path.size() - m.size() - 1] == '\\'))
+						return i;
+				}
+			}
+		}
 		int               byRace = -1;
 		for (int i = 0; i < static_cast<int>(g_heads.size()); ++i) {
 			const auto& h = g_heads[i];

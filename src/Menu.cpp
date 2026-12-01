@@ -529,7 +529,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Upper lip: pulled down", &c.upperLipDown, -2.0f, 3.0f, "%.2f units");
 			Help("While the mouth is full the upper lip is pulled down this far (its middle fully, the sides a little less) - the lip-round shape peaks it up towards the nose. Below 0 it is lifted instead (a cat's muzzle rising off the shaft).");
 			ch |= Slider("Upper lip: closes onto the shaft", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
-			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for SMP Head).");
+			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
 			ch |= Slider("Upper jaw tilts down (snouts)", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
 
@@ -607,7 +607,7 @@ namespace DeepFit::Menu
 				}
 				Help("Switches Mega mouth on and off in game. Press Set key, then the key - hold Shift, Ctrl and / or Alt with it for a combination (e.g. Alt+Shift+G). The key's switch is not saved; the key is.");
 				ch |= Check("DeepFit opens the mouth", &c.mouthMorphs);
-				Help("DeepFit drives the SMP Head mouth morphs (PPA_JawWide, PPA_LipStretch, PPA_LipWiden) and its own. Off: only the lip bones move, and the morphs are left to PPA or another mod.");
+				Help("DeepFit drives the head's mouth morphs (PPA_JawWide, PPA_LipStretch, PPA_LipWiden) and its own. Off: only the lip bones move, and the morphs are left to PPA or another mod.");
 			} else
 				Section("Opening");
 			ch |= Slider("Room round the shaft", &c.mouthExtra, 0.0f, 6.0f, "%.2f");
@@ -646,7 +646,7 @@ namespace DeepFit::Menu
 			}
 			Section("Cheeks");
 			ch |= Slider("Cheek bulge", &c.cheekGain, 0.0f, 3.0f, "x%.1f");
-			Help("A shaft pushed to one side of his mouth bulges that cheek out (SMP Head's cheek bones). 0 = off.");
+			Help("A shaft pushed to one side of his mouth bulges that cheek out (the head's cheek bones). 0 = off.");
 			ch |= Slider("Cheek, at most", &c.cheekMax, 0.0f, 3.0f, "%.1f units");
 			ch |= Slider("Room before the cheek", &c.cheekInner, 0.5f, 3.0f, "%.1f units");
 			Section("Teeth");
@@ -1443,7 +1443,7 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false;
-			ImGuiMCP::TextWrapped("%s", T("DeepFit moves the mouth of SMP Head (High Poly Head) actors to fit the shaft in it. Changes apply at once and are saved to DeepFit.ini."));
+			ImGuiMCP::TextWrapped("%s", T("DeepFit moves the mouth of every actor whose head has DeepFit's mouth bones to fit the shaft in it. Changes apply at once and are saved to DeepFit.ini."));
 			ch |= Check("Enabled", &c.enabled);
 			bool women = !c.malesOnly;
 			if (Check("Women's heads too", &women)) {
