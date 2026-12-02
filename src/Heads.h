@@ -1,4 +1,7 @@
 #pragma once
+#include <string>
+#include <vector>
+
 #include "Config.h"
 
 // 0.4.6: head profiles - one file per head in Data\SKSE\Plugins\DeepFit\Heads\*.ini. Each says which races (or head

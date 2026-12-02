@@ -8,10 +8,9 @@ DeepFit is built with, or works alongside, the projects below. Each belongs to i
 
 | Project | Used for | Source | Licence |
 |---|---|---|---|
-| CommonLibSSE-NG (alandtse) | Skyrim SE / AE reverse-engineered library the plugin is built on - one DLL for 1.5.97, 1.6.x and 1.7.x (cloned at build time into `extern/commonlibsse-ng`, tag v14.0.0, not stored in this repository) | https://github.com/alandtse/CommonLibSSE-NG | GPL-3.0-or-later with its modding and linking exceptions (see its repository); statically linked, which DeepFit's GPL-3.0 licence allows |
-| spdlog, commonlib-shared, DirectXMath, DirectXTK | Logging and support libraries pulled in by CommonLibSSE-NG's build | https://github.com/gabime/spdlog and the CommonLibSSE-NG repository | MIT / see each project |
+| CommonLibSSE-NG (alandtse) | Skyrim SE / AE reverse-engineered library the plugin is built on - one DLL for 1.5.97, 1.6.x and 1.7.x (built by vcpkg from the overlay port in `vcpkg-ports/commonlibsse-ng`, tag v17.0.0, not stored in this repository) | https://github.com/alandtse/CommonLibSSE-NG | GPL-3.0-or-later with its modding and linking exceptions (see its repository); statically linked, which DeepFit's GPL-3.0 licence allows |
+| spdlog, commonlib-shared, DirectXMath, DirectXTK, rapidcsv, MinHook (hde64 decoder) | Logging and support libraries pulled in by CommonLibSSE-NG's build | https://github.com/gabime/spdlog, https://github.com/libxse/commonlib-shared and the CommonLibSSE-NG repository | MIT / see each project |
 | SKSE Menu Framework | The in-game menu. Its public header is included in `extern/SKSEMenuFramework` so the plugin can call the framework's DLL at run time | Nexus Mods (SKSE Menu Framework) and its author's GitHub | See the author's page - the header is unmodified |
-| xmake | Build system | https://xmake.io | Apache-2.0 |
 
 ## Called at run time (not included, not modified)
 

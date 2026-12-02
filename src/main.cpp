@@ -1,22 +1,28 @@
+#include <spdlog/sinks/basic_file_sink.h>
+
+#include <memory>
+#include <utility>
+
 #include "Config.h"
 #include "DeepFit.h"
 #include "Menu.h"
-#include <spdlog/sinks/basic_file_sink.h>
 
 namespace
 {
-	void SetupLog()
+	bool SetupLog()
 	{
 		auto dir = SKSE::log::log_directory();
 		if (!dir)
-			return;
+			return false;
 		auto path = *dir / "DeepFit.log";
 		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), true);
 		auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
-		log->set_level(spdlog::level::info);
-		log->flush_on(spdlog::level::info);
+		log->set_level(spdlog::level::trace);
+		log->flush_on(spdlog::level::debug);
 		spdlog::set_default_logger(std::move(log));
-		spdlog::set_pattern("[%H:%M:%S.%e] [%l] %v");
+		// pattern: [2024-01-01 12:00:00.000] [threadid#] [log_level] [sourcefile.cpp:123] Log message
+    	spdlog::set_pattern("[%Y-%m-%d %T.%e] [%t] [%l] [%s:%#] %v");
+		return true;
 	}
 
 	void MessageHandler(SKSE::MessagingInterface::Message* a_msg)
@@ -42,9 +48,12 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	SKSE::Init(a_skse);
-	SetupLog();
-	logs::info("DeepFit 1.2.1 loading");
+	SKSE::Init(a_skse, {.log = false});
+	if (!SetupLog())
+		return false;
+	SPDLOG_INFO("{} {} Plugin Loaded", SKSE::GetPluginName(), SKSE::GetPluginVersion());
+	SPDLOG_INFO(" Running on Skyrim v{}", REL::Module::get().version().string());
+	
 	Config::get().load();
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);

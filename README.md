@@ -60,18 +60,20 @@ DeepFit only works on actors in an OStim or SexLab scene, so nobody else costs a
 ## Building
 
 Requirements:
-- Windows with Visual Studio 2022 (MSVC, C++23)
-- [xmake](https://xmake.io) 3.0 or newer
+- Windows with Visual Studio 2022 or newer (MSVC, C++23)
+- CMake 3.25 or newer and Ninja (both ship with Visual Studio)
+- [vcpkg](https://github.com/microsoft/vcpkg), with the `VCPKG_ROOT` environment variable pointing at it
 
-DeepFit is built on [alandtse's CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG), which is cloned into `extern/commonlibsse-ng` (the GitHub workflow does this for you). SKSE Menu Framework's header is in `extern/SKSEMenuFramework`.
+From a "x64 Native Tools" prompt (or run `build.cmd`):
 
 ```
-git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
-xmake f -y -m releasedbg --skyrim_vr=n
-xmake build -y DeepFit
+cmake -S . --preset=release-msvc --fresh
+cmake --build --preset release-msvc
 ```
 
-One DLL covers Skyrim SE 1.5.97, AE 1.6.x and 1.7.x (1.7.99+ uses the new Address Library format). VR is not built. Output: `DeepFit.dll` and `DeepFit.pdb` under `build/`.
+CommonLibSSE-NG (v17.0.0) and its commonlib-shared dependency are built from the overlay ports in `vcpkg-ports/` (SE + AE, no VR); vcpkg fetches spdlog, DirectXTK, DirectXMath and rapidcsv. Dependencies are built into `build/vcpkg_installed` with the static `skyrim-x64-windows-release` triplet in `cmake/triplets`. SKSE Menu Framework's header is in extern/SKSEMenuFramework.
+
+One DLL covers Skyrim SE 1.5.97, AE 1.6.x and 1.7.x (1.7.99+ uses the new Address Library format). VR is not built. Output: `DeepFit.dll` under `build/release-msvc/`.
 
 ## Source layout
 

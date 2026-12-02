@@ -1,32 +1,75 @@
-name: Build DeepFit
+name: windows-x64
+
 on:
-  push:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version information (e.g., 1.8.2)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  ARCHIVE_VERSION: ${{ github.event.inputs.version }}
+
 jobs:
-  build:
-    runs-on: windows-latest
+  windows_x64:
+    name: Build DeepFit for Windows x64 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: xmake-io/github-action-setup-xmake@v1
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
         with:
-          xmake-version: latest
-      - name: Get CommonLibSSE-NG (alandtse, v14.0.0)
-        shell: pwsh
-        run: git clone --depth 1 --branch v14.0.0 --recursive https://github.com/alandtse/CommonLibSSE-NG.git extern/commonlibsse-ng
-      # CommonLibSSE-NG downloads its own all-runtimes prebuilt (VR on) whenever GITHUB_ACTIONS is set - cleared here so it
-      # is built from source with DeepFit's settings (VR off)
+          msbuild-architecture: x64
+
+      - name: Set up Visual Studio shell
+        uses: egor-tensin/vs-shell@v2
+        with:
+          arch: x64
+
+      - name: Restore vcpkg Binary Cache
+        id: cache-vcpkg-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/vcpkg
+            build/vcpkg_installed
+          key: ${{ runner.os }}-${{ hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-
+
       - name: Configure
-        shell: pwsh
-        run: |
-          Remove-Item Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
-          Remove-Item Env:COMMONLIB_PREBUILT -ErrorAction SilentlyContinue
-          xmake f -y -m releasedbg --skyrim_vr=n
+        run: cmake -S . --preset=release-msvc --fresh
       - name: Build
+        run: cmake --build --preset release-msvc
+
+      - name: Save vcpkg Binary Cache
+        if: always() && steps.cache-vcpkg-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/vcpkg
+            build/vcpkg_installed
+          key: ${{ steps.cache-vcpkg-restore.outputs.cache-primary-key }}
+
+
+      - name: Debug folder list
         shell: pwsh
         run: |
-          Remove-Item Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
-          Remove-Item Env:COMMONLIB_PREBUILT -ErrorAction SilentlyContinue
-          xmake build -y -v DeepFit
+          Write-Host "Listing contents: "
+          Get-ChildItem "."
+
+
       - name: Collect
         shell: pwsh
         run: |
@@ -38,3 +81,34 @@ jobs:
         with:
           name: DeepFit
           path: out/
+
+      - name: Upload dist archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: DeepFit
+          path: out/
+
+  release:
+    name: Upload
+    runs-on: ubuntu-latest
+    needs: [windows_x64]
+    steps:
+      - name: Download dist archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "DeepFit*"
+          merge-multiple: true
+
+      - name: Scan ggml with VirusTotal
+        env:
+          VTOTAL_API_KEY: ${{ secrets.VTOTAL }}
+        if: env.VTOTAL_API_KEY != ''
+        continue-on-error: true
+        uses: cssnr/virustotal-action@v2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          vt_api_key: ${{ secrets.VTOTAL }}
+          file_globs: |
+            DeepFit*.zip
+          update_release: true
+          release_id: v${{ github.ref_name }}

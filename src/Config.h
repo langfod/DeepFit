@@ -1,5 +1,9 @@
 #pragma once
 
+#include <string>
+#include <utility>
+#include <vector>
+
 // 0.6.8b: fleshy colour presets for the maw (the inside of the mouth, the tongue) - the Mouth colour page's list, and NPCs' choices
 struct MawPreset
 {

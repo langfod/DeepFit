@@ -1,8 +1,18 @@
 #include "Config.h"
-#include "Heads.h"
-#include <unordered_set>
-#include <mutex>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
 #include <filesystem>
+#include <format>
+#include <fstream>
+#include <mutex>
+#include <unordered_set>
+
+#include "Heads.h"
+
 
 Config& Config::get()
 {
@@ -302,14 +312,14 @@ void Config::load()
 		return;
 	}
 	if (!loadFile(kMainIni, false))
-		logs::warn("DeepFit.ini not found, using defaults");
-	logs::info("DeepFit.ini loaded (enabled={}, throat={}, debug={})", enabled, throatEnabled, debugLog);
+		SPDLOG_WARN("DeepFit.ini not found, using defaults");
+	SPDLOG_INFO("DeepFit.ini loaded (enabled={}, throat={}, debug={})", enabled, throatEnabled, debugLog);
 	// women's heads: the main set, then their own per-head settings over it
 	auto& f = female();
 	f = *this;
 	f.isFemale = true;
 	if (f.loadFile(kFemaleIni, true))
-		logs::info("DeepFit_Female.ini loaded (women's heads)");
+		SPDLOG_INFO("DeepFit_Female.ini loaded (women's heads)");
 	Heads::Load();   // 0.4.6: the head profiles (Heads\\*.ini) over the main / women's sets
 }
 
