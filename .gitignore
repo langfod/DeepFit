@@ -57,9 +57,13 @@ compile_commands.json
 *.log
 *.bak
 *.swp
-
+*.zip
 # vcpkg
 vcpkg_installed/
+
+#Build Tools
+tools/SpriggitCLI
+/dist
 
 # debug information files
 *.dwo
@@ -67,5 +71,6 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
-
 /.xmake
+build_out.txt
+/dist

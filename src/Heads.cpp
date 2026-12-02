@@ -1,8 +1,13 @@
 #include "Heads.h"
+
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
-#include <mutex>
+#include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
+#include <sstream>
 
 namespace
 {

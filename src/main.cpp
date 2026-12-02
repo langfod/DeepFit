@@ -1,8 +1,11 @@
+#include <spdlog/sinks/basic_file_sink.h>
+
+#include <memory>
+#include <utility>
+
 #include "Config.h"
 #include "DeepFit.h"
 #include "Menu.h"
-#include <spdlog/sinks/basic_file_sink.h>
-
 
 namespace
 {

@@ -1,16 +1,32 @@
-#include <excpt.h>
-#include <unordered_set>
-#include <functional>
-#include <cctype>
-#include <mutex>
-#include <map>
-#include <array>
-#include <random>
-#include <filesystem>
 #include "DeepFit.h"
+
+#include <excpt.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
 #include "Config.h"
 #include "Heads.h"
-#include <iterator>
 
 //
 // Every frame, for every loaded actor that has the SMP Head mouth bones, find the schlong meshes
@@ -842,7 +858,7 @@ namespace
 		__try {
 			if (!si || !si->bones || !si->skinData)
 				return 0;
-			const std::uint32_t nb = si->skinData->bones;
+			const std::uint32_t nb = si->skinData->GetBoneCount();
 			int                 n = 0;
 			for (std::uint32_t i = 0; i < nb && n < cap; ++i)
 				if (auto* b = si->bones[i])
@@ -1116,9 +1132,9 @@ namespace
 				return;
 			auto* sd = si->skinData.get();
 			auto* sp = si->skinPartition.get();
-			if (!sd || !sp || sp->numPartitions == 0 || !si->bones || !sd->boneData)
+			if (!sd || !sp || sp->numPartitions == 0 || !si->bones)
 				return;
-			const std::uint32_t nb = sd->bones;
+			const std::uint32_t nb = sd->GetBoneCount();
 			std::vector<bool>   isGen(nb, false);
 			bool                any = false;
 			for (std::uint32_t i = 0; i < nb; ++i) {
@@ -1255,7 +1271,7 @@ namespace
 					if (b >= nb || !si->bones[b])
 						continue;
 					const NiTransform& bw = (si->boneWorldTransforms && si->boneWorldTransforms[b]) ? tOf(si->boneWorldTransforms[b]) : wOf(si->bones[b]);
-					const NiPoint3 q = (bw * sd->boneData[b].skinToBone) * sv.skinPos;
+					const NiPoint3 q = (bw * sd->GetBoneDataSkinToBone(b)) * sv.skinPos;
 					dd.push_back(len(q - bw.translate));
 				}
 				if (dd.empty())
@@ -1401,7 +1417,7 @@ namespace
 			if (!si || !si->skinData || !si->bones)
 				continue;
 			auto*               sd = si->skinData.get();
-			const std::uint32_t nb = sd->bones;
+			const std::uint32_t nb = sd->GetBoneCount();
 			// per-bone skin->world transform
 			std::vector<NiTransform> xf(nb);
 			std::vector<bool>        ok(nb, false);
@@ -1410,7 +1426,7 @@ namespace
 				if (!b)
 					continue;
 				const NiTransform* dt = si->boneWorldTransforms ? si->boneWorldTransforms[i] : nullptr;   // 0.4.7: as the game draws it
-				xf[i] = (dt ? tOf(dt) : wOf(b)) * sd->boneData[i].skinToBone;
+				xf[i] = (dt ? tOf(dt) : wOf(b)) * sd->GetBoneDataSkinToBone(i);
 				ok[i] = true;
 			}
 			for (auto& sv : shape.verts) {
@@ -3454,7 +3470,7 @@ namespace
 		traverse(faceRoot(root), [&](NiAVObject* o) {   // 0.6.5: his face's meshes only
 			auto* geo = o ? o->AsGeometry() : nullptr;
 			auto* si = geo ? geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-			const std::uint32_t nb = si && si->skinData ? si->skinData->bones : 0;
+			const std::uint32_t nb = si && si->skinData ? si->skinData->GetBoneCount() : 0;
 			if (geo && geo->name.c_str() && std::strcmp(geo->name.c_str(), kHumanMouthName) == 0 && r.dfMouth.get() != geo) {
 				r.dfMouth = NiPointer<BSGeometry>(geo);
 				geo->SetAppCulled(!r.inScene);
@@ -3478,9 +3494,9 @@ namespace
 					continue;
 				const int ti = static_cast<int>(i) - kThroatSlot0;
 				if (ti >= 0 && ti < kThroatN && !r.throatSet) {   // its throat bones' rest (from its skin: centre, 1/radius)
-					const auto& s0 = si->skinData->boneData[0].skinToBone;
+					const auto& s0 = si->skinData->GetBoneDataSkinToBone(0);
 					for (int q = 0; q < kThroatN; ++q) {
-						const auto& sq = si->skinData->boneData[kThroatSlot0 + q].skinToBone;
+						const auto& sq = si->skinData->GetBoneDataSkinToBone(kThroatSlot0 + q);
 						const float rq = sq.scale > 1e-6f ? 1.0f / sq.scale : 1.0f;
 						r.throatR[q] = rq;
 						r.throatC[q] = s0.translate - sq.translate * rq;
@@ -3564,7 +3580,7 @@ namespace
 			r.teethHidden.clear();
 			for (auto& h : r.teethSlots) {   // 0.5.2: the teeth back on the bone they hung on
 				auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-				if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
+				if (si && si->bones && si->skinData && h.idx < si->skinData->GetBoneCount() && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
 					si->bones[h.idx] = h.orig.get();
 					si->boneWorldTransforms[h.idx] = &h.orig->world;
 				}
@@ -3631,7 +3647,7 @@ namespace
 			if (auto* geo = o->AsGeometry()) {   // (and through the mouth's own skin)
 				auto* si = geo->GetGeometryRuntimeData().skinInstance.get();
 				if (si && si->bones && si->skinData)
-					for (std::uint32_t i = 0; i < si->skinData->bones; ++i)
+					for (std::uint32_t i = 0; i < si->skinData->GetBoneCount(); ++i)
 						if (si->bones[i] && si->bones[i]->name.c_str() && std::strcmp(si->bones[i]->name.c_str(), "DF Teeth Only") == 0)
 							add(si->bones[i]);
 			}
@@ -3669,7 +3685,7 @@ namespace
 				traverse(root, [&](NiAVObject* o) {
 					auto* geo = o ? o->AsGeometry() : nullptr;
 					auto* si = geo ? geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || si->skinData->bones < 2)
+					if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || si->skinData->GetBoneCount() < 2)
 						return;
 					std::string lo = geo->name.c_str() ? geo->name.c_str() : "";
 					for (auto& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -3683,17 +3699,17 @@ namespace
 					// 0.5.3: DeepFit's mouths have exactly two bones (his head, then the teeth): the teeth's one is re-hung
 					// whatever the game made of it (on the Argonian's it was neither his head bone nor found by name - the
 					// whole mouth, tongue and all, was hidden again)
-					const bool rig = rigMouthBones(si->skinData->bones);   // 0.5.4: a rigged mouth - only its teeth slot (1) here
-					const bool ours = si->skinData->bones == 2 || rig;
+					const bool rig = rigMouthBones(si->skinData->GetBoneCount());   // 0.5.4: a rigged mouth - only its teeth slot (1) here
+					const bool ours = si->skinData->GetBoneCount() == 2 || rig;
 					if (cfg.debugLog) {
 						std::string names;
-						for (std::uint32_t i = 0; i < si->skinData->bones; ++i)
+						for (std::uint32_t i = 0; i < si->skinData->GetBoneCount(); ++i)
 							names += std::string(i ? ", " : "") + (si->bones[i] ? (si->bones[i]->name.c_str() ? si->bones[i]->name.c_str() : "(unnamed)") : "(none)");
 						SPDLOG_DEBUG("DeepFit: {} - its bones: {}", geo->name.c_str() ? geo->name.c_str() : "?", names);
 					}
 					if (!ours && !onHead(si->bones[0]))
 						return;
-					for (std::uint32_t i = 1; i < si->skinData->bones; ++i) {
+					for (std::uint32_t i = 1; i < si->skinData->GetBoneCount(); ++i) {
 						if (si->bones[i] == r.teethHideNode.get())
 							continue;   // ours already
 						if (rig && i != 1 && static_cast<int>(i) != kTeethLowerSlot)
@@ -3767,7 +3783,7 @@ namespace
 			if (!r.teethHooks.empty()) {   // not in use: back on his head bone, exactly where the game puts them
 				for (auto& h : r.teethHooks) {
 					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethNode.get() && h.orig) {
+					if (si && si->bones && h.idx < si->skinData->GetBoneCount() && si->bones[h.idx] == r.teethNode.get() && h.orig) {
 						si->bones[h.idx] = h.orig.get();
 						si->boneWorldTransforms[h.idx] = &h.orig->world;
 					}
@@ -3827,7 +3843,7 @@ namespace
 				for (auto& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 				bool match = false;
 				for (auto& pt : parts) match |= lo.find(pt) != std::string::npos;
-				const std::uint32_t nb = si->skinData->bones;
+				const std::uint32_t nb = si->skinData->GetBoneCount();
 				for (std::uint32_t i = 0; i < nb; ++i) {
 					auto* b = si->bones[i];
 					if (!match || !b)
@@ -3847,7 +3863,7 @@ namespace
 					si->bones[i] = r.teethNode.get();
 					si->boneWorldTransforms[i] = &r.teethNode->world;
 				}
-				if (cfg.debugLog && !r.teethTold && si->skinData->bones > 0)
+				if (cfg.debugLog && !r.teethTold && si->skinData->GetBoneCount() > 0)
 					seen += (seen.empty() ? "" : ", ") + nm + (match ? " (teeth)" : "");
 			});
 			if (cfg.debugLog && !r.teethTold) {
@@ -4343,12 +4359,12 @@ namespace
 	bool headBind(BSGeometry* g, NiTransform& out)
 	{
 		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-		if (!si || !si->skinData || !si->bones || !si->skinData->boneData)
+		if (!si || !si->skinData || !si->bones)
 			return false;
-		const std::uint32_t nb = si->skinData->bones;
+		const std::uint32_t nb = si->skinData->GetBoneCount();
 		for (std::uint32_t i = 0; i < nb; ++i)
 			if (si->bones[i] && si->bones[i]->name == "NPC Head [Head]") {
-				out = si->skinData->boneData[i].skinToBone;
+				out = si->skinData->GetBoneDataSkinToBone(i);
 				return true;
 			}
 		return false;
@@ -4428,9 +4444,9 @@ namespace
 		auto* si = g->GetGeometryRuntimeData().skinInstance.get();
 		auto* sd = si ? si->skinData.get() : nullptr;
 		auto* sp = si ? si->skinPartition.get() : nullptr;
-		if (!sd || !sp || sp->numPartitions == 0 || !si->bones || !sd->boneData)
+		if (!sd || !sp || sp->numPartitions == 0 || !si->bones)
 			return true;
-		const std::uint32_t nb = sd->bones;
+		const std::uint32_t nb = sd->GetBoneCount();
 		std::vector<int>    specOf(nb, -1);
 		for (std::uint32_t b = 0; b < nb; ++b)
 			for (int i = 0; i < r.nspecs(); ++i)
@@ -4475,7 +4491,7 @@ namespace
 				const std::uint32_t b = boneOf(j, bi[kb], local);
 				if (b >= nb)
 					continue;
-				const NiTransform inv = sd->boneData[b].skinToBone.Invert();
+				const NiTransform inv = sd->GetBoneDataSkinToBone(b).Invert();
 				dd.push_back(len(hb.rest[j] - inv.translate));
 			}
 			if (dd.empty())
@@ -5836,7 +5852,7 @@ namespace
 				auto* si = geom->GetGeometryRuntimeData().skinInstance.get();
 				if (!si || !si->skinData || !si->bones)
 					continue;
-				const std::uint32_t nb = si->skinData->bones;
+				const std::uint32_t nb = si->skinData->GetBoneCount();
 				for (std::uint32_t i = 0; i < nb; ++i)
 					if (auto* b = si->bones[i])
 						g_snap[b] = b->world;
@@ -7413,7 +7429,7 @@ namespace
 			auto*       si = g->GetGeometryRuntimeData().skinInstance.get();
 			std::string bones;
 			if (si && si->skinData && si->bones)
-				for (std::uint32_t i = 0; i < si->skinData->bones && i < 3; ++i) {
+				for (std::uint32_t i = 0; i < si->skinData->GetBoneCount() && i < 3; ++i) {
 					auto* bn = si->bones[i];
 					bones += std::format("{}{} ({:.1f} {:.1f} {:.1f})", i ? ", " : "", bn && bn->name.c_str() ? bn->name.c_str() : "(none)", bn ? bn->world.translate.x : 0.f, bn ? bn->world.translate.y : 0.f, bn ? bn->world.translate.z : 0.f);
 				}
@@ -7836,7 +7852,7 @@ void DeepFit::OnFrame(float delta)
 						r.bones[i].node->local.translate = r.bones[i].restLocal;
 				for (auto& h : r.teethHooks) {
 					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethNode.get() && h.orig) {
+					if (si && si->bones && si->skinData && h.idx < si->skinData->GetBoneCount() && si->bones[h.idx] == r.teethNode.get() && h.orig) {
 						si->bones[h.idx] = h.orig.get();
 						si->boneWorldTransforms[h.idx] = &h.orig->world;
 					}
@@ -7849,14 +7865,14 @@ void DeepFit::OnFrame(float delta)
 						b->local.scale = 1.0f;
 				for (auto& h : r.teethSlots) {   // 0.5.2
 					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
+					if (si && si->bones && si->skinData && h.idx < si->skinData->GetBoneCount() && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
 						si->bones[h.idx] = h.orig.get();
 						si->boneWorldTransforms[h.idx] = &h.orig->world;
 					}
 				}
 				for (auto& h : r.mouthSlots) {   // 0.5.4
 					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && h.orig && h.idx >= 2 && h.idx < static_cast<std::uint32_t>(kThroatSlot0 + kThroatN) &&
+					if (si && si->bones && si->skinData && h.idx < si->skinData->GetBoneCount() && h.orig && h.idx >= 2 && h.idx < static_cast<std::uint32_t>(kThroatSlot0 + kThroatN) &&
 						si->bones[h.idx] == (static_cast<int>(h.idx) >= kThroatSlot0 ? r.throatNodes[h.idx - kThroatSlot0].get() :
 						                         r.mouthNodes[static_cast<int>(h.idx) == kTeethLowerSlot ? kTeethLowerNode : h.idx - 2].get())) {
 						si->bones[h.idx] = h.orig.get();
