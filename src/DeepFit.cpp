@@ -3251,6 +3251,20 @@ namespace
 				n->local = NiTransform();
 				headNode->AttachChild(n.get(), true);
 			}
+		// 1.2.3: on a rigged head (the game's own heads) the face follows DeepFit's bones through morphs - eased in by MFEE
+		// and only part of the way (its skin weights) - while these nodes moved at once and all the way: the teeth and
+		// mouth inside jittered against the face. There they follow at the face's pace and about half as far
+		const bool  rigFace = !r.rig.empty();
+		const float rigTau = std::max(static_cast<float>(cfgOf(r).morphLerpMs) / 1000.0f * 0.5f, 0.05f);
+		auto setMouth = [&](int k, const NiPoint3& want) {
+			NiPoint3 to = want;
+			if (rigFace) {
+				const NiPoint3 cur = r.mouthNodes[k]->local.translate;
+				to = cur + (want * 0.5f - cur) * (1.0f - std::exp(-delta / rigTau));
+			}
+			r.mouthNodes[k]->local = NiTransform();
+			r.mouthNodes[k]->local.translate = to;
+		};
 		// where each lower jaw bone is against its rest, in his head bone's space (its parents only move, never turn)
 		static const char* kJaw[3] = { "Lower Jaw Front", "Lower Jaw Mid", "Lower Jaw Back" };
 		for (int k = 0; k < 3; ++k) {
@@ -3260,8 +3274,7 @@ namespace
 					d = r.bones[i].node->local.translate - r.bones[i].restLocal;
 					break;
 				}
-			r.mouthNodes[k]->local = NiTransform();
-			r.mouthNodes[k]->local.translate = d;
+			setMouth(k, d);
 		}
 		// 0.5.5: the edges of the palate and the floor of his mouth follow his upper and lower lips (they were left behind
 		// when the lip bones pushed the lips out - a see-through gap between the lips and the inside of the mouth)
@@ -3280,21 +3293,18 @@ namespace
 						}
 				return k ? sum * (1.0f / static_cast<float>(k)) : NiPoint3();
 			};
-			r.mouthNodes[4]->local = NiTransform();
-			r.mouthNodes[4]->local.translate = avg(kUp, std::size(kUp));
-			r.mouthNodes[5]->local = NiTransform();
-			r.mouthNodes[5]->local.translate = avg(kLo, std::size(kLo));
+			setMouth(4, avg(kUp, std::size(kUp)));
+			setMouth(5, avg(kLo, std::size(kLo)));
 			for (int q = 0; q < kMouthRimN; ++q) {   // 0.5.6: each of his lip bones on its own
-				r.mouthNodes[6 + q]->local = NiTransform();
-				r.mouthNodes[6 + q]->local.translate = avg(&kMouthRim[q], 1);
+				setMouth(6 + q, avg(&kMouthRim[q], 1));
 			}
 			// 0.6.0: the lower teeth with his bottom lip itself (they were on the front of his jaw, which went further down
 			// than the lip - the lower teeth poked out through the bottom lip)
 			static const char* kBot[] = { "Bottom Lip Center", "Bottom Lip Left", "Bottom Lip Right" };
-			r.mouthNodes[kTeethLowerNode]->local = NiTransform();
 			// 0.6.1: ... and the front of his jaw, as the gums round them move (about half the bottom lip and a quarter of
 			// the jaw - on the lip alone they stayed up in the air over the gums when the jaw dropped)
-			r.mouthNodes[kTeethLowerNode]->local.translate = avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.25f;
+			setMouth(kTeethLowerNode, rigFace ? avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.5f   // (node 0 already halved)
+			                                  : avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.25f);
 		}
 		// the tongue: on the shaft's underside (down, or up to it), and - 0.5.5 - licking forward along it now and then
 		r.tongueCur += (r.tongueWant - r.tongueCur) * (1.0f - std::exp(-delta * 10.0f));
