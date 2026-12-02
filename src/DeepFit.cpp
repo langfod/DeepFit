@@ -1002,7 +1002,13 @@ namespace
 		}
 		std::unordered_set<const NiAVObject*> skin;   // 0.4.9: a copy his face is skinned to beats one it is not
 		skinnedBones(root, skin);
+		// 1.2.2: a head profile with a [Rig] (the game's own heads) always uses DeepFit's own bones. Looking for real ones
+		// found DeepFit's leftovers after his face was rebuilt (RaceMenu, the maw, a reload): last time's rig nodes, or the
+		// "DF Rim ..." nodes of DeepFit's own mouth - taken for his lip bones, no rig was made and his face never moved
+		const bool useRig = r.profile >= 0 && !Heads::All()[r.profile].rig.empty();
 		traverse(root, [&](NiAVObject* o) {
+			if (useRig || !o->name.c_str() || std::string_view(o->name.c_str()).starts_with("DF "))
+				return;
 			int i = matchSpec(o->name.c_str(), r.specs);
 			if (i < 0 || !o->parent)
 				return;
@@ -1022,7 +1028,7 @@ namespace
 		// bone, where the matching High Poly Head has them, and the fitting moves them as it moves any lip bones. Nothing is
 		// skinned to them: the face follows them through the rig morphs in its DeepFit .tri (see sendMorphs)
 		r.rig.clear();
-		if (!r.bones[kUpperCenter].valid && r.profile >= 0 && !Heads::All()[r.profile].rig.empty()) {
+		if (useRig) {
 			const auto& hp = Heads::All()[r.profile];
 			if (auto* headNode = r.head->AsNode()) {
 				for (const auto& rb : hp.rig) {
