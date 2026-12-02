@@ -920,7 +920,7 @@ namespace
 			bool stale = false;
 			// 0.6.5: only in a scene (or the test page) - outside one his mouth is not fitted, and the check is done again
 			// on the scene's first frame
-			if (live && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.5) {   // 0.4.9: still the lip bones his face is drawn with?
+			if (live && r.rig.empty() && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.5) {   // 0.4.9: still the lip bones his face is drawn with? (1.2.2: not a rig - DeepFit's own nodes, nothing skinned to them)
 				r.skinCheckAt = g_clock;
 				std::unordered_set<const NiAVObject*> skin;
 				skinnedBones(root, skin);
